@@ -152,7 +152,9 @@ class PhotoRepository(
                 commit = commit
             ) { mainFile, thumbFile ->
                 com.phantom.camera.core.CaptureProcessor.process(sourceFile, mainFile, thumbFile,
-                    engine = com.phantom.camera.core.CaptureProcessor.experimentEngine(context))
+                    engine = com.phantom.camera.core.NativeAttemptGuard.select(sourceFile,
+                        com.phantom.camera.core.CaptureProcessor.experimentEngine(context)))
+                com.phantom.camera.core.NativeAttemptGuard.complete(sourceFile)
             }
             // Only after main, thumbnail and Room insert all succeeded.
             if (!sourceFile.delete() && sourceFile.exists())
