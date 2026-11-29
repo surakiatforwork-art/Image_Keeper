@@ -80,7 +80,9 @@ class BranchPreviewViewModel(
 
     // A list intentionally preserves the order in which the user selected photos.
     private val selectedPhotoIds = MutableStateFlow<List<String>>(emptyList())
-    private val isProcessing = MutableStateFlow(false)
+    private val activeOperations = MutableStateFlow(0)
+    private fun beginOperation() { activeOperations.update { it + 1 } }
+    private fun endOperation() { activeOperations.update { (it - 1).coerceAtLeast(0) } }
     private val exportProgress = MutableStateFlow<ExportProgress?>(null)
     private val message = MutableStateFlow<String?>(null)
 
@@ -103,12 +105,12 @@ class BranchPreviewViewModel(
     }
 
     private val statusFlow = combine(
-        isProcessing,
+        activeOperations,
         exportProgress,
         message
-    ) { processing, exportProgress, userMessage ->
+    ) { operations, exportProgress, userMessage ->
         StatusState(
-            isProcessing = processing,
+            isProcessing = operations > 0,
             exportProgress = exportProgress,
             message = userMessage
         )
@@ -143,10 +145,10 @@ class BranchPreviewViewModel(
     }
 
     fun importPhotos(sourceUris: List<Uri>, note: String? = null) {
-        if (isProcessing.value || sourceUris.isEmpty()) return
+        if (activeOperations.value > 0 || sourceUris.isEmpty()) return
         val branch = uiState.value.branch ?: return
         val sources = sourceUris.distinct().toList()
-        isProcessing.value = true
+        beginOperation()
         viewModelScope.launch {
             try {
                 var imported = 0
@@ -160,7 +162,7 @@ class BranchPreviewViewModel(
                 }
                 message.value = "นำเข้า $imported รูป" + if (failed > 0) " · ไม่สำเร็จ $failed รูป" else "สำเร็จ"
             } finally {
-                isProcessing.value = false
+                endOperation()
             }
         }
     }
@@ -174,7 +176,7 @@ class BranchPreviewViewModel(
         val branch = uiState.value.branch ?: return
 
         viewModelScope.launch {
-            isProcessing.value = true
+            beginOperation()
             try {
                 photoRepository.saveCapturedPhoto(
                     branch = branch,
@@ -184,10 +186,12 @@ class BranchPreviewViewModel(
                     mirrorHorizontally = mirrorHorizontally
                 )
                 message.value = "Photo saved."
-            } catch (error: Exception) {
-                message.value = error.message ?: "Capture save failed."
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                android.util.Log.e("PhantomCameraCore", "Capture save failed", error)
+                message.value = "เธเธฑเธเธ—เธถเธเธ เธฒเธเนเธกเนเธชเธณเน€เธฃเนเธ เธ•เนเธเธเธเธฑเธเธ—เธตเนเธ–เนเธฒเธขเนเธ”เนเธเธฐเธขเธฑเธเธ–เธนเธเน€เธเนเธเนเธงเน"
             } finally {
-                isProcessing.value = false
+                endOperation()
             }
         }
     }
@@ -196,14 +200,14 @@ class BranchPreviewViewModel(
         val branch = uiState.value.branch ?: return
 
         viewModelScope.launch {
-            isProcessing.value = true
+            beginOperation()
             try {
                 branchRepository.updateRoute(branch = branch, newRoute = newRoute)
                 message.value = "Route updated."
             } catch (error: Exception) {
                 message.value = error.message ?: "Route update failed."
             } finally {
-                isProcessing.value = false
+                endOperation()
             }
         }
     }
@@ -234,7 +238,7 @@ class BranchPreviewViewModel(
         if (selected.isEmpty()) return
 
         viewModelScope.launch {
-            isProcessing.value = true
+            beginOperation()
             try {
                 val removed = photoRepository.deletePhotos(selected)
                 selectedPhotoIds.value = emptyList()
@@ -242,7 +246,7 @@ class BranchPreviewViewModel(
             } catch (error: Exception) {
                 message.value = error.message ?: "Delete failed."
             } finally {
-                isProcessing.value = false
+                endOperation()
             }
         }
     }
@@ -258,7 +262,7 @@ class BranchPreviewViewModel(
         }
 
         viewModelScope.launch {
-            isProcessing.value = true
+            beginOperation()
             exportProgress.value = ExportProgress(
                 state = WorkInfo.State.RUNNING,
                 exported = 0,
@@ -301,7 +305,7 @@ class BranchPreviewViewModel(
                 )
                 message.value = error.message ?: "Save to gallery failed."
             } finally {
-                isProcessing.value = false
+                endOperation()
             }
         }
     }

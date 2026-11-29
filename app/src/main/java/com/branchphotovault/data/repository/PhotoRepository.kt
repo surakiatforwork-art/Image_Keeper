@@ -19,6 +19,9 @@ import com.branchphotovault.util.MediaStoreExporter
 import com.branchphotovault.util.GalleryNaming
 import com.branchphotovault.worker.ExportPhotosWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,8 +38,32 @@ class PhotoRepository(
 ) {
 
     private val fileStorageManager = FileStorageManager(context)
+    private val photoMutex = Mutex()
 
-    suspend fun saveRetouchedCopy(source: PhotoEntity, bitmap: android.graphics.Bitmap): PhotoEntity = withContext(Dispatchers.IO) {
+    private suspend fun <T> serializedPhotoWork(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { photoMutex.withLock { block() } }
+
+    private suspend fun removeRowsAndFiles(photos: List<PhotoEntity>) {
+        if (photos.isEmpty()) return
+        withContext(NonCancellable) {
+            photoDao.deleteByIds(photos.map { it.id })
+            // Never remove a file that is still referenced by another record.
+            val paths = try {
+                photoDao.getAllForTransfer().flatMap { listOf(it.localMainPath, it.localThumbPath) }
+                    .filter { it.isNotBlank() }.map { File(it).canonicalFile }.toSet()
+            } catch (e: Exception) {
+                android.util.Log.w("PhotoRepository", "Skip cleanup: cannot check references", e)
+                return@withContext
+            }
+            photos.flatMap { listOf(it.localMainPath, it.localThumbPath) }.distinct().forEach { path ->
+                if (path.isNotBlank() && runCatching { File(path).canonicalFile !in paths }.getOrDefault(false)) {
+                    fileStorageManager.deleteFile(path)
+                }
+            }
+        }
+    }
+
+    suspend fun saveRetouchedCopy(source: PhotoEntity, bitmap: android.graphics.Bitmap): PhotoEntity = serializedPhotoWork {
         check(photoDao.getPhotoById(source.id) != null) { "Original photo no longer exists." }
         val id = UUID.randomUUID().toString()
         val main = fileStorageManager.createMainFile(source.account, source.branchCode, source.monthKey, id)
@@ -74,7 +101,7 @@ class PhotoRepository(
         sourceUri: Uri,
         routeAtCapture: Int?,
         note: String?
-    ): PhotoEntity = withContext(Dispatchers.IO) {
+    ): PhotoEntity = serializedPhotoWork {
         val imageLongEdge = settingsRepository.getImageLongEdge()
         val aspectRatioOption = ImageAspectRatioOption.fromKey(settingsRepository.getImageAspectRatioKey())
         savePhoto(
@@ -98,48 +125,45 @@ class PhotoRepository(
         routeAtCapture: Int?,
         note: String?,
         mirrorHorizontally: Boolean
-    ): PhotoEntity = withContext(Dispatchers.IO) {
-        val sourceFile = File(tempFilePath)
-        try {
-            savePhoto(
+    ): PhotoEntity = withContext(Dispatchers.IO + NonCancellable) {
+        // Once accepted, finishing this capture must not depend on the branch screen.
+        // Phase 2 adds a durable job queue for process death; this is only in-process safety.
+        photoMutex.withLock {
+            val sourceFile = File(tempFilePath)
+            require(fileStorageManager.isCaptureSource(sourceFile, branch.account, branch.branchCode)) {
+                "Invalid capture source"
+            }
+            val photo = savePhoto(
                 branch = branch,
                 routeAtCapture = routeAtCapture,
                 note = note
             ) { mainFile, thumbFile ->
-                // Camera capture uses the shared engine; gallery and retouch stay unchanged.
                 com.phantom.camera.core.CaptureProcessor.process(sourceFile, mainFile, thumbFile,
                     engine = com.phantom.camera.core.CaptureProcessor.experimentEngine(context))
             }
-        } finally {
-            sourceFile.delete()
+            // Only after main, thumbnail and Room insert all succeeded.
+            if (!sourceFile.delete() && sourceFile.exists())
+                android.util.Log.w("PhantomCameraCore", "Capture source cleanup failed")
+            photo
         }
     }
 
-    suspend fun deletePhotos(photoIds: List<String>): Int = withContext(Dispatchers.IO) {
-        if (photoIds.isEmpty()) return@withContext 0
+    suspend fun deletePhotos(photoIds: List<String>): Int = serializedPhotoWork {
+        if (photoIds.isEmpty()) return@serializedPhotoWork 0
         val photos = photoDao.getPhotosByIds(photoIds)
-        photos.forEach { photo ->
-            fileStorageManager.deleteFile(photo.localMainPath)
-            fileStorageManager.deleteFile(photo.localThumbPath)
-        }
-        photoDao.deleteByIds(photoIds)
+        removeRowsAndFiles(photos)
         photos.size
     }
 
-    suspend fun cleanupExpiredPhotos(retentionMonths: Int? = null): Int = withContext(Dispatchers.IO) {
+    suspend fun cleanupExpiredPhotos(retentionMonths: Int? = null): Int = serializedPhotoWork {
         val months = retentionMonths ?: settingsRepository.getRetentionMonths()
         val calendar = Calendar.getInstance().apply {
             add(Calendar.MONTH, -months)
         }
         val cutoff = calendar.timeInMillis
         val expiredPhotos = photoDao.getPhotosOlderThan(cutoff)
-        if (expiredPhotos.isEmpty()) return@withContext 0
-
-        expiredPhotos.forEach { photo ->
-            fileStorageManager.deleteFile(photo.localMainPath)
-            fileStorageManager.deleteFile(photo.localThumbPath)
-        }
-        photoDao.deleteByIds(expiredPhotos.map { it.id })
+        if (expiredPhotos.isEmpty()) return@serializedPhotoWork 0
+        removeRowsAndFiles(expiredPhotos)
         expiredPhotos.size
     }
 
@@ -148,7 +172,7 @@ class PhotoRepository(
         account: String?,
         branchCode: String?,
         onProgress: suspend (exported: Int, total: Int) -> Unit
-    ): ExportSummary = withContext(Dispatchers.IO) {
+    ): ExportSummary = serializedPhotoWork {
         val photos = when {
             !photoIds.isNullOrEmpty() -> photoDao.getPhotosByIds(photoIds)
             !account.isNullOrBlank() && !branchCode.isNullOrBlank() -> {
@@ -164,8 +188,10 @@ class PhotoRepository(
     suspend fun exportPhotoEntities(
         photos: List<PhotoEntity>,
         onProgress: suspend (exported: Int, total: Int) -> Unit
-    ): ExportSummary = withContext(Dispatchers.IO) {
-        exportResolvedPhotos(photos, onProgress)
+    ): ExportSummary = serializedPhotoWork {
+        // Keep the selected order, but re-read the current record under the same lock.
+        val current = photos.map { photoDao.getPhotoById(it.id) ?: it }
+        exportResolvedPhotos(current, onProgress)
     }
 
     private suspend fun exportResolvedPhotos(
@@ -270,8 +296,11 @@ class PhotoRepository(
             photoId = photoId
         )
 
+        var committed = false
         try {
             processor(mainFile, thumbFile)
+            check(mainFile.isFile && mainFile.length() > 0 &&
+                thumbFile.isFile && thumbFile.length() > 0) { "Image output is incomplete" }
             val photo = PhotoEntity(
                 id = photoId,
                 account = branch.account,
@@ -285,11 +314,16 @@ class PhotoRepository(
                 note = note?.trim().takeUnless { it.isNullOrBlank() },
                 tag = null
             )
-            photoDao.insert(photo)
+            withContext(NonCancellable) {
+                photoDao.insert(photo)
+                committed = true
+            }
             return photo
         } catch (error: Exception) {
-            fileStorageManager.deleteFile(mainFile.absolutePath)
-            fileStorageManager.deleteFile(thumbFile.absolutePath)
+            if (!committed) {
+                fileStorageManager.deleteFile(mainFile.absolutePath)
+                fileStorageManager.deleteFile(thumbFile.absolutePath)
+            }
             throw error
         }
     }
