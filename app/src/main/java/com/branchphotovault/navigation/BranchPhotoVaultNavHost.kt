@@ -172,17 +172,34 @@ fun BranchPhotoVaultNavHost() {
         ) { entry ->
             val account = entry.arguments?.getString("account").orEmpty()
             val branchCode = entry.arguments?.getString("branchCode").orEmpty()
+            // Use the existing branch-scoped ViewModel so saving can start before the
+            // camera close animation ends. Legacy saved-state delivery remains a fallback.
+            val branchEntry = navController.previousBackStackEntry?.takeIf {
+                it.destination.route == Destination.BranchPreview.route &&
+                    it.arguments?.getString("account") == account &&
+                    it.arguments?.getString("branchCode") == branchCode
+            }
+            val captureViewModel: BranchPreviewViewModel? = if (branchEntry != null) {
+                viewModel(viewModelStoreOwner = branchEntry,
+                    factory = BranchPreviewViewModel.provideFactory(
+                        branchRepository = container.branchRepository,
+                        photoRepository = container.photoRepository,
+                        workManagerContext = context.applicationContext,
+                        account = account,
+                        branchCode = branchCode
+                    ))
+            } else null
             CapturePhotoScreen(
                 account = account,
                 branchCode = branchCode,
                 onBack = { navController.popBackStack() },
                 onCaptured = { tempPath, mirrorHorizontally ->
-                    navController.previousBackStackEntry?.savedStateHandle?.set("captured_path", tempPath)
-                    navController.previousBackStackEntry?.savedStateHandle?.set(
-                        "captured_mirror_horizontally",
-                        mirrorHorizontally
-                    )
-                    navController.popBackStack()
+                    if (captureViewModel?.uiState?.value?.branch != null) {
+                        captureViewModel.saveCapturedPhoto(tempPath, null, null, false)
+                    } else {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("captured_path", tempPath)
+                        navController.previousBackStackEntry?.savedStateHandle?.set("captured_mirror_horizontally", false)
+                    }
                 }
             )
         }

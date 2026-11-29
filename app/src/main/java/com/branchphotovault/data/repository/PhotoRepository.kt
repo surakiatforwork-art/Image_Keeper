@@ -31,7 +31,7 @@ class PhotoRepository(
     private val settingsRepository: SettingsRepository,
     private val imageProcessor: ImageProcessor,
     private val mediaStoreExporter: MediaStoreExporter,
-    context: Context
+    private val context: Context
 ) {
 
     private val fileStorageManager = FileStorageManager(context)
@@ -106,15 +106,9 @@ class PhotoRepository(
                 routeAtCapture = routeAtCapture,
                 note = note
             ) { mainFile, thumbFile ->
-                imageProcessor.processFile(
-                    sourceFile = sourceFile,
-                    mainFile = mainFile,
-                    thumbFile = thumbFile,
-                    mainLongEdge = AppConfig.CAMERA_CAPTURE_LONG_EDGE,
-                    aspectRatioOption = ImageAspectRatioOption.RATIO_3_4,
-                    forcePortrait = true,
-                    mirrorHorizontally = mirrorHorizontally
-                )
+                // Camera capture uses the shared engine; gallery and retouch stay unchanged.
+                com.phantom.camera.core.CaptureProcessor.process(sourceFile, mainFile, thumbFile,
+                    engine = com.phantom.camera.core.CaptureProcessor.experimentEngine(context))
             }
         } finally {
             sourceFile.delete()

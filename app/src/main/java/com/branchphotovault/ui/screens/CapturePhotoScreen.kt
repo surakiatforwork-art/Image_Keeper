@@ -178,7 +178,7 @@ private fun KeeperCamera(
         }
     }
     val preview = remember { Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build() }
-    val imageCapture = remember { ImageCapture.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build() }
+    val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setTargetAspectRatio(AspectRatio.RATIO_4_3).build() }
     val latestCapture by rememberUpdatedState(onImageCaptured)
     val latestClose by rememberUpdatedState(onClose)
 
@@ -187,8 +187,7 @@ private fun KeeperCamera(
     LaunchedEffect(closing) {
         if (closing) {
             screenMotion.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
-            val result = capturedResult
-            if (result != null) latestCapture(result.first, result.second) else latestClose()
+            latestClose()
         } else {
             screenMotion.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
         }
@@ -298,6 +297,7 @@ private fun KeeperCamera(
     fun triggerShutter() {
         if (!cameraBound || !streaming || captureLocked || switching || closing || shutterAnimating) return
         captureLocked = true
+        val shutterStart = System.nanoTime()
         shutterAnimating = true
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         scope.launch {
@@ -319,9 +319,13 @@ private fun KeeperCamera(
         takePhoto(
             photoFile = tempFile,
             imageCapture = imageCapture,
-            mirrorHorizontally = lensFacing == CameraSelector.LENS_FACING_FRONT,
+            mirrorHorizontally = false,
             executor = ContextCompat.getMainExecutor(context),
-            onImageCaptured = { uri, mirror -> capturedResult = uri to mirror },
+            onImageCaptured = { uri, mirror ->
+                android.util.Log.i("PhantomCameraCore", "camera jpegMs=${(System.nanoTime()-shutterStart)/1_000_000}")
+                capturedResult = uri to mirror
+                latestCapture(uri, mirror)
+            },
             onError = {
                 captureLocked = false
                 android.util.Log.e("CameraScreen", "Capture failed", it)

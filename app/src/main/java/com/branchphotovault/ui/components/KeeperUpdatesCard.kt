@@ -50,19 +50,28 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
     var progress by remember { mutableStateOf<Float?>(null) }
     var verified by remember { mutableStateOf(false) }
     var checkingFile by remember { mutableStateOf(false) }
+    var betaSelected by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
 
-    suspend fun fetchUpdates() {
-        if (busy) return
+    suspend fun fetchUpdates(includeBeta: Boolean = false) {
+        if (busy || checkingFile) return
         busy = true
+        betaSelected = includeBeta
         try {
-            val latest = updater.latest()
+            val latest = updater.latest(includeBeta)
+            val currentId = updater.reconcile(latest)
+            if (downloadedId != currentId) {
+                verified = false
+                progress = null
+                downloadedId = currentId
+            }
             release = latest
             status = if (latest.newer)
                 "มีอัปเดตใหม่ ${latest.tag} • ${latest.size / 1048576} MB"
             else
                 "ใช้เวอร์ชันล่าสุดแล้ว (${BuildConfig.VERSION_NAME})"
-        } catch (error: Exception) {
+        } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+          catch (error: Exception) {
             status = "ตรวจสอบไม่สำเร็จ: " + (error.message ?: "เชื่อมต่อไม่ได้")
         } finally {
             busy = false
@@ -74,17 +83,18 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(downloadedId) {
-        if (downloadedId == -1L) return@LaunchedEffect
+        val jobId = downloadedId
+        if (jobId == -1L) return@LaunchedEffect
         while (true) {
             val current = try {
-                withContext(Dispatchers.IO) { updater.progress(downloadedId) }
+                withContext(Dispatchers.IO) { updater.progress(jobId) }
             } catch (error: Exception) {
                 status = "ตรวจสอบดาวน์โหลดไม่ได้: " + (error.message ?: "เกิดข้อผิดพลาด")
                 break
             }
             if (current == null) {
                 status = "ไม่พบงานดาวน์โหลด"
-                updater.discard()
+                updater.discard(jobId)
                 downloadedId = -1L
                 break
             }
@@ -92,13 +102,16 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     checkingFile = true
                     try {
-                        updater.verifiedApk()
+                        updater.verifiedApk(jobId)
+                        if (downloadedId != jobId) return@LaunchedEffect
                         verified = true
                         progress = 1f
                         status = "ดาวน์โหลดสำเร็จ • ตรวจสอบ SHA-256 และลายเซ็นผ่านแล้ว"
-                    } catch (error: Exception) {
+                    } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                      catch (error: Exception) {
+                        if (downloadedId != jobId) return@LaunchedEffect
                         verified = false
-                        updater.discard()
+                        updater.discard(jobId)
                         downloadedId = -1L
                         status = "ไฟล์ไม่ผ่านการตรวจสอบ: " + (error.message ?: "")
                     } finally {
@@ -107,7 +120,7 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                     break
                 }
                 DownloadManager.STATUS_FAILED -> {
-                    updater.discard()
+                    updater.discard(jobId)
                     downloadedId = -1L
                     status = "ดาวน์โหลดไม่สำเร็จ กรุณาลองอีกครั้ง"
                     break
@@ -180,14 +193,24 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                 verified -> GlassButton(
                     onClick = {
                         scope.launch {
+                            if (busy || checkingFile) return@launch
+                            val jobId = downloadedId
+                            checkingFile = true
                             try {
-                                val file = updater.verifiedApk()
+                                val file = updater.verifiedApk(jobId)
                                 if (!updater.install(file)) {
                                     status = "อนุญาตติดตั้งจากแหล่งนี้ แล้วกลับมากดติดตั้งอีกครั้ง"
+                                } else {
+                                    status = "ยืนยันการติดตั้งใน Android หากไม่สำเร็จให้ตรวจสอบใหม่หรือดาวน์โหลดใหม่"
                                 }
-                            } catch (error: Exception) {
-                                status = "เปิดหน้าติดตั้งไม่ได้: " + (error.message ?: "")
-                            }
+                            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                              catch (error: Exception) {
+                                updater.discard(jobId)
+                                verified = false
+                                downloadedId = updater.pendingId
+                                progress = null
+                                status = "ติดตั้งไม่ได้ กรุณาดาวน์โหลดใหม่: " + (error.message ?: "")
+                            } finally { checkingFile = false }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -197,12 +220,22 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                 }
                 downloadedId == -1L && release?.newer == true -> GlassButton(
                     onClick = {
-                        try {
-                            downloadedId = updater.start(release!!)
-                            verified = false
-                            progress = null
-                        } catch (error: Exception) {
-                            status = "เริ่มดาวน์โหลดไม่ได้: " + (error.message ?: "")
+                        scope.launch {
+                            if (busy || checkingFile) return@launch
+                            busy = true
+                            try {
+                                val latest = updater.latest(betaSelected)
+                                release = latest
+                                downloadedId = updater.reconcile(latest)
+                                verified = false
+                                progress = null
+                                if (latest.newer) downloadedId = updater.start(latest)
+                                else status = "ใช้เวอร์ชันล่าสุดแล้ว"
+                            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                              catch (error: Exception) {
+                                downloadedId = updater.pendingId
+                                status = "เริ่มดาวน์โหลดไม่ได้: " + (error.message ?: "")
+                            } finally { busy = false }
                         }
                     }, modifier = Modifier.fillMaxWidth()
                 ) {
@@ -210,6 +243,17 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                     Text("ดาวน์โหลดอัปเดต ${release?.tag ?: ""}")
                 }
             }
+            if (downloadedId != -1L) GlassSecondaryButton(
+                onClick = {
+                    updater.discard(downloadedId)
+                    downloadedId = -1L
+                    verified = false
+                    progress = null
+                    status = "ล้างเฉพาะไฟล์อัปเดตแล้ว สามารถดาวน์โหลดใหม่ได้"
+                },
+                enabled = !busy && !checkingFile,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("ยกเลิกไฟล์อัปเดต / ดาวน์โหลดใหม่") }
             GlassSecondaryButton(
                 onClick = { scope.launch { fetchUpdates() } },
                 enabled = !busy && !checkingFile,
@@ -218,6 +262,11 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
                 if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text("ตรวจสอบเวอร์ชันล่าสุด")
             }
+            GlassSecondaryButton(
+                onClick = { scope.launch { fetchUpdates(includeBeta = true) } },
+                enabled = !busy && !checkingFile,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("ตรวจสอบรุ่น Beta (สมัครใจ)") }
             Text(
                 "ตรวจสอบไฟล์ด้วย SHA-256 และลายเซ็นแอปก่อนติดตั้ง • ต้องยืนยันการติดตั้งด้วยตนเอง",
                 style = MaterialTheme.typography.labelSmall,
