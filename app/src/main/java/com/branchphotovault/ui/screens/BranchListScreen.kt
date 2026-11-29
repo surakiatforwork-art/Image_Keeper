@@ -192,11 +192,11 @@ internal fun GalleryRibbonHeader(
                     onDismissRequest={overflowExpanded=false}
                 ) {
                     DropdownMenuItem(
-                        text={Text("เพิ่มรายการร้าน")},
-                        leadingIcon={Icon(Icons.Rounded.Add,contentDescription=null)},
+                        text={Text("ตั้งค่า")},
+                        leadingIcon={Icon(Icons.Rounded.Settings,contentDescription=null)},
                         onClick={
                             overflowExpanded=false
-                            onAddBranch()
+                            onSettings()
                         }
                     )
                     DropdownMenuItem(
@@ -217,11 +217,11 @@ internal fun GalleryRibbonHeader(
                         }
                     )
                     DropdownMenuItem(
-                        text={Text("ตั้งค่า")},
-                        leadingIcon={Icon(Icons.Rounded.Settings,contentDescription=null)},
+                        text={Text("เพิ่มรายการร้าน")},
+                        leadingIcon={Icon(Icons.Rounded.Add,contentDescription=null)},
                         onClick={
                             overflowExpanded=false
-                            onSettings()
+                            onAddBranch()
                         }
                     )
                 }
