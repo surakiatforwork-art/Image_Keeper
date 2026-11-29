@@ -279,8 +279,12 @@ class UpdateStore(
                 check(prefs.edit().putLong("attemptCode", code).putString("attemptFile",target.name).commit())
             }
             PreparedUpdate(Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .putExtra(Intent.EXTRA_RETURN_RESULT,true),code)
+                .apply {
+                    // Explicitly carry the same scoped URI grant through installer forwarding.
+                    clipData = android.content.ClipData.newRawUri("Verified APK", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                }, code)
         } catch (e: Exception) { target.delete(); throw e }
     }
     suspend fun finish(result: Int): String = withContext(Dispatchers.IO) {

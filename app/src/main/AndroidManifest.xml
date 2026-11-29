@@ -50,7 +50,7 @@
                 android:resource="@xml/ghostshift_share_paths" />
         </provider>
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="com.phantom.update.core.UpdateFileProvider"
             android:authorities="${applicationId}.updates"
             android:exported="false"
             android:grantUriPermissions="true">
