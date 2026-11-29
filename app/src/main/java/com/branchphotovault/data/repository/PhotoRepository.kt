@@ -68,18 +68,24 @@ class PhotoRepository(
         val id = UUID.randomUUID().toString()
         val main = fileStorageManager.createMainFile(source.account, source.branchCode, source.monthKey, id)
         val thumb = fileStorageManager.createThumbFile(source.account, source.branchCode, source.monthKey, id)
+        var committed = false
         try {
             main.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
             val scale = minOf(1f, 512f / maxOf(bitmap.width, bitmap.height))
             val small = android.graphics.Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
             try { thumb.outputStream().use { check(small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it)) } }
             finally { if (small !== bitmap) small.recycle() }
+            com.phantom.camera.core.DurablePhotoFile.sync(main)
+            com.phantom.camera.core.DurablePhotoFile.sync(thumb)
             val copy = source.copy(id = id, localMainPath = main.absolutePath, localThumbPath = thumb.absolutePath,
                 note = listOfNotNull(source.note, "Retouched moustache; source=${source.id}; AttGAN+BiSeNet-v2").joinToString("\n"))
-            check(photoDao.insertForTransfer(copy) != -1L)
+            withContext(NonCancellable) {
+                check(photoDao.insertForTransfer(copy) != -1L)
+                committed = true
+            }
             copy
         } catch (error: Exception) {
-            main.delete(); thumb.delete()
+            if (!committed) { main.delete(); thumb.delete() }
             throw error
         }
     }
@@ -133,6 +139,7 @@ class PhotoRepository(
             require(fileStorageManager.isCaptureSource(sourceFile, branch.account, branch.branchCode)) {
                 "Invalid capture source"
             }
+            com.phantom.camera.core.DurablePhotoFile.sync(sourceFile)
             val photo = savePhoto(
                 branch = branch,
                 routeAtCapture = routeAtCapture,
@@ -301,6 +308,8 @@ class PhotoRepository(
             processor(mainFile, thumbFile)
             check(mainFile.isFile && mainFile.length() > 0 &&
                 thumbFile.isFile && thumbFile.length() > 0) { "Image output is incomplete" }
+            com.phantom.camera.core.DurablePhotoFile.sync(mainFile)
+            com.phantom.camera.core.DurablePhotoFile.sync(thumbFile)
             val photo = PhotoEntity(
                 id = photoId,
                 account = branch.account,

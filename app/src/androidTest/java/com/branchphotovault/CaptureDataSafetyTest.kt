@@ -36,6 +36,9 @@ class CaptureDataSafetyTest {
         try {
             source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)) }
             val original = source.readBytes()
+            File(cache, "disposable.jpg").writeText("cache")
+            assertTrue(cache.deleteRecursively())
+            assertArrayEquals(original, source.readBytes())
             val fault = object : PhotoDao by dao {
                 override suspend fun insert(photo: PhotoEntity) { throw IllegalStateException("test insert failure") }
             }
@@ -52,6 +55,15 @@ class CaptureDataSafetyTest {
             assertTrue(File(saved.localMainPath).isFile)
             assertTrue(File(saved.localThumbPath).isFile)
             assertEquals("001",dao.getPhotoById(saved.id)?.branchCode)
+            val mainBytes = File(saved.localMainPath).readBytes()
+            val thumbBytes = File(saved.localThumbPath).readBytes()
+            cache.mkdirs()
+            File(cache, "arbitrary.tmp").writeText("cache")
+            assertTrue(cache.deleteRecursively())
+            assertArrayEquals(mainBytes, File(saved.localMainPath).readBytes())
+            assertArrayEquals(thumbBytes, File(saved.localThumbPath).readBytes())
+            assertNotNull(dao.getPhotoById(saved.id))
+            cache.mkdirs()
             val duplicate = saved.copy(id=UUID.randomUUID().toString())
             dao.insert(duplicate)
             repo.deletePhotos(listOf(saved.id))
