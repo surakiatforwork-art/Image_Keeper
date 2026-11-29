@@ -94,7 +94,9 @@ fun BranchPreviewScreen(
     onOpenCamera: () -> Unit,
     capturedTempPath: String?,
     capturedMirrorHorizontally: Boolean,
-    onCapturedPathConsumed: () -> Unit
+    onCapturedPathConsumed: () -> Unit,
+    captureStatus: com.phantom.camera.core.CaptureQueueStatus = com.phantom.camera.core.CaptureQueueStatus(),
+    onRetryCaptures: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val galleryViewConfig by viewModel.galleryViewConfig.collectAsStateWithLifecycle()
@@ -371,6 +373,7 @@ fun BranchPreviewScreen(
                         }
                     }
 
+                    com.phantom.camera.core.CaptureQueueIndicator(captureStatus, onRetryCaptures)
                     uiState.exportProgress?.let { exportProgress ->
                         ExportProgressCard(progress = exportProgress)
                     }

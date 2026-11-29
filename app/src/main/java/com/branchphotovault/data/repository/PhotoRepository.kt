@@ -130,7 +130,10 @@ class PhotoRepository(
         tempFilePath: String,
         routeAtCapture: Int?,
         note: String?,
-        mirrorHorizontally: Boolean
+        mirrorHorizontally: Boolean,
+        jobId: String? = null,
+        capturedAt: Long = System.currentTimeMillis(),
+        commit: (suspend (PhotoEntity) -> Unit)? = null
     ): PhotoEntity = withContext(Dispatchers.IO + NonCancellable) {
         // Once accepted, finishing this capture must not depend on the branch screen.
         // Phase 2 adds a durable job queue for process death; this is only in-process safety.
@@ -143,7 +146,10 @@ class PhotoRepository(
             val photo = savePhoto(
                 branch = branch,
                 routeAtCapture = routeAtCapture,
-                note = note
+                note = note,
+                photoId = jobId ?: UUID.randomUUID().toString(),
+                createdAt = capturedAt,
+                commit = commit
             ) { mainFile, thumbFile ->
                 com.phantom.camera.core.CaptureProcessor.process(sourceFile, mainFile, thumbFile,
                     engine = com.phantom.camera.core.CaptureProcessor.experimentEngine(context))
@@ -285,10 +291,13 @@ class PhotoRepository(
         branch: BranchEntity,
         routeAtCapture: Int?,
         note: String?,
+        photoId: String = UUID.randomUUID().toString(),
+        createdAt: Long = System.currentTimeMillis(),
+        commit: (suspend (PhotoEntity) -> Unit)? = null,
         processor: suspend (mainFile: File, thumbFile: File) -> Unit
     ): PhotoEntity {
-        val createdAt = System.currentTimeMillis()
-        val photoId = UUID.randomUUID().toString()
+        require(UUID.fromString(photoId).toString() == photoId)
+        check(photoDao.getPhotoById(photoId) == null) { "Photo already exists" }
         val monthKey = DateTimeUtils.monthKey(createdAt)
         val mainFile = fileStorageManager.createMainFile(
             account = branch.account,
@@ -305,6 +314,10 @@ class PhotoRepository(
 
         var committed = false
         try {
+            // A queued retry may find partial output from its interrupted prior attempt.
+            for (output in listOf(mainFile, thumbFile)) {
+                if (output.exists()) check(output.isFile && output.delete())
+            }
             processor(mainFile, thumbFile)
             check(mainFile.isFile && mainFile.length() > 0 &&
                 thumbFile.isFile && thumbFile.length() > 0) { "Image output is incomplete" }
@@ -324,7 +337,7 @@ class PhotoRepository(
                 tag = null
             )
             withContext(NonCancellable) {
-                photoDao.insert(photo)
+                if (commit == null) photoDao.insert(photo) else commit(photo)
                 committed = true
             }
             return photo

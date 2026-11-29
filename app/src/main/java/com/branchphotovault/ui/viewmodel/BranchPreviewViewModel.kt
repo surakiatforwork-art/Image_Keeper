@@ -54,6 +54,7 @@ class BranchPreviewViewModel(
         val message: String?
     )
 
+    private val captureController = (workManagerContext.applicationContext as? com.branchphotovault.BranchPhotoVaultApplication)?.container?.captureController
     private val galleryViewPreferences = GalleryViewPreferences(workManagerContext)
     private val _galleryViewConfig = MutableStateFlow(
         galleryViewPreferences.load(account, branchCode)
@@ -173,8 +174,13 @@ class BranchPreviewViewModel(
         note: String?,
         mirrorHorizontally: Boolean
     ) {
-        val branch = uiState.value.branch ?: return
-
+        val branch = uiState.value.branch
+        val controller = captureController
+        if (controller != null) {
+            controller.submit(java.io.File(tempFilePath), account, branchCode, routeAtCapture, note, branch)
+            return
+        }
+        if (branch == null) return
         viewModelScope.launch {
             beginOperation()
             try {

@@ -17,6 +17,54 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class CaptureDataSafetyTest {
+    @Test fun recoveredQueueKeepsEachBranchAndDoesNotDuplicate() = runBlocking {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(base.cacheDir, "keeper-queue-" + UUID.randomUUID()).apply { mkdirs() }
+        val files = File(root, "files").apply { mkdirs() }
+        val cache = File(root, "cache").apply { mkdirs() }
+        val ctx = object : ContextWrapper(base) {
+            override fun getFilesDir() = files
+            override fun getCacheDir() = cache
+            override fun getApplicationContext(): android.content.Context = this
+        }
+        val db = Room.inMemoryDatabaseBuilder(base, AppDatabase::class.java).build()
+        val repo = PhotoRepository(db.photoDao(),db.branchDao(),SettingsRepository(base),
+            ImageProcessor(ctx),MediaStoreExporter(ctx),ctx)
+        val controller = KeeperCaptureController(ctx, db, repo)
+        val storage = FileStorageManager(ctx)
+        val inbox = com.phantom.camera.core.CaptureInbox(File(files,"capture_temp"))
+        val bitmap = Bitmap.createBitmap(60,80,Bitmap.Config.ARGB_8888)
+        try {
+            val captures = listOf("001","002","001").mapIndexed { index, branch ->
+                val source = storage.createCaptureTempFile("TEST",branch)
+                source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)) }
+                val payload = org.json.JSONObject().put("id", UUID.randomUUID().toString())
+                    .put("account","TEST").put("branch",branch).put("shop","Shop $branch")
+                    .put("route",org.json.JSONObject.NULL).put("note",org.json.JSONObject.NULL).toString()
+                inbox.write(source,payload,1000L+index)
+                source
+            }
+            db.captureJobs().insert(inbox.read(inbox.journal(captures.first())))
+            assertTrue(cache.deleteRecursively())
+            assertFalse(controller.queue.drain())
+            val rows = db.photoDao().getAllForTransfer()
+            assertEquals(listOf("001","002","001"),rows.map { it.branchCode })
+            assertEquals(listOf(1000L,1001L,1002L),rows.map { it.createdAt })
+            assertEquals(listOf("Shop 001","Shop 002","Shop 001"),rows.map { it.shopName })
+            assertTrue(rows.all { File(it.localMainPath).isFile && File(it.localThumbPath).isFile })
+            assertTrue(captures.none { it.exists() })
+            assertTrue(inbox.pending().isEmpty())
+            assertTrue(db.captureJobs().all().isEmpty())
+            assertFalse(controller.queue.drain())
+            assertEquals(3,db.photoDao().getAllForTransfer().size)
+        } finally {
+            controller.queue.close()
+            bitmap.recycle()
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun sourceSurvivesFailedDbInsertAndIsRemovedOnlyAfterSuccess() = runBlocking {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(base.cacheDir, "keeper-safety-" + UUID.randomUUID()).apply { mkdirs() }

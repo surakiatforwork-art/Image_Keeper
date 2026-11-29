@@ -201,6 +201,7 @@ private fun KeeperCamera(
         }
         val observer = androidx.lifecycle.Observer<PreviewView.StreamState> { state ->
             streaming = state == PreviewView.StreamState.STREAMING
+            if (streaming) error = null
         }
         previewView.addOnLayoutChangeListener(listener)
         previewView.previewStreamState.observe(lifecycleOwner, observer)
@@ -216,7 +217,8 @@ private fun KeeperCamera(
         error = null
         var provider: ProcessCameraProvider? = null
         try {
-            provider = context.getCameraProvider()
+            provider = kotlinx.coroutines.withTimeoutOrNull(8000L) { context.getCameraProvider() }
+                ?: error("Camera provider timeout")
             canSwitch = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) &&
                 provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
             val requested = CameraSelector.Builder().requireLensFacing(lensFacing).build()
@@ -242,8 +244,7 @@ private fun KeeperCamera(
                 .addUseCase(imageCapture)
                 .build()
             // Shared sensor crop: exactly the visible 3:4 frame, not the full phone screen.
-            // PreviewView already mirrors the front camera; the existing repository
-            // mirrors the saved front-camera image once, so no extra TextureView flip.
+            // PreviewView mirrors the front camera; saved captures receive no extra mirror.
             provider.bindToLifecycle(lifecycleOwner, requested, group)
             cameraBound = true
             awaitCancellation()
@@ -280,7 +281,10 @@ private fun KeeperCamera(
         streaming = false
         error = null
         lensFacing = nextLens
-        snapshotFlow { (cameraBound && streaming) || error != null }.first { it }
+        val streamReady = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+            snapshotFlow { (cameraBound && streaming) || error != null }.first { it }
+        } != null
+        if (!streamReady) error = "กล้องไม่ตอบสนอง กรุณาปิดแล้วเปิดกล้องใหม่"
         lensCover.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
         switching = false
     }
@@ -288,6 +292,13 @@ private fun KeeperCamera(
         if (switching || closing) return@LaunchedEffect
         lensCover.animateTo(if ((cameraBound && streaming) || error != null) 0f else 1f,
             tween(240, easing = FastOutSlowInEasing))
+    }
+
+    LaunchedEffect(cameraBound, streaming, switching, closing) {
+        if (!cameraBound || streaming || switching || closing) return@LaunchedEffect
+        delay(8000L)
+        if (!streaming && lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+            error = "กล้องไม่ตอบสนอง กรุณาปิดแล้วเปิดกล้องใหม่"
     }
 
     val ready = cameraBound && streaming && !captureLocked && !switching && !closing && !shutterAnimating
@@ -314,6 +325,8 @@ private fun KeeperCamera(
         val tempFile = try { createTempFile() } catch (e: Exception) {
             captureLocked = false
             android.util.Log.e("CameraScreen", "Unable to create temporary file", e)
+            android.widget.Toast.makeText(context.applicationContext,
+                "สร้างไฟล์ภาพไม่ได้ กรุณาตรวจสอบพื้นที่จัดเก็บ", android.widget.Toast.LENGTH_LONG).show()
             return
         }
         takePhoto(
@@ -329,6 +342,8 @@ private fun KeeperCamera(
             onError = {
                 captureLocked = false
                 android.util.Log.e("CameraScreen", "Capture failed", it)
+                android.widget.Toast.makeText(context.applicationContext,
+                    "ถ่ายภาพไม่สำเร็จ กรุณาลองใหม่", android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }

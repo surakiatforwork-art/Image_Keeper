@@ -62,6 +62,8 @@ class AppContainer(context: Context) {
         context = appContext
     )
 
+    val captureController by lazy { com.branchphotovault.data.repository.KeeperCaptureController(appContext, database, photoRepository) }
+
     val workerFactory = BranchPhotoVaultWorkerFactory(
         photoRepository = photoRepository,
         settingsRepository = settingsRepository

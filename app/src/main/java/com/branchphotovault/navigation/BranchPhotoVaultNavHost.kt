@@ -115,8 +115,11 @@ fun BranchPhotoVaultNavHost() {
                 workSession.clearBranch()
                 navController.popBackStack()
             }
+            val captureStatus = container.captureController.queue.status.collectAsStateWithLifecycle().value
             BranchPreviewScreen(
                 viewModel = viewModel,
+                captureStatus = captureStatus,
+                onRetryCaptures = container.captureController.queue::retry,
                 onBack = {
                     workSession.clearBranch()
                     navController.popBackStack()
@@ -172,34 +175,20 @@ fun BranchPhotoVaultNavHost() {
         ) { entry ->
             val account = entry.arguments?.getString("account").orEmpty()
             val branchCode = entry.arguments?.getString("branchCode").orEmpty()
-            // Use the existing branch-scoped ViewModel so saving can start before the
-            // camera close animation ends. Legacy saved-state delivery remains a fallback.
-            val branchEntry = navController.previousBackStackEntry?.takeIf {
-                it.destination.route == Destination.BranchPreview.route &&
-                    it.arguments?.getString("account") == account &&
-                    it.arguments?.getString("branchCode") == branchCode
+            // Snapshot branch metadata while the camera is open. The immutable route
+            // arguments are always authoritative even if the lookup is still pending.
+            val branchSnapshot = androidx.compose.runtime.produceState<com.branchphotovault.data.local.BranchEntity?>(
+                initialValue = null, account, branchCode
+            ) {
+                value = container.photoRepository.getBranch(account, branchCode)
             }
-            val captureViewModel: BranchPreviewViewModel? = if (branchEntry != null) {
-                viewModel(viewModelStoreOwner = branchEntry,
-                    factory = BranchPreviewViewModel.provideFactory(
-                        branchRepository = container.branchRepository,
-                        photoRepository = container.photoRepository,
-                        workManagerContext = context.applicationContext,
-                        account = account,
-                        branchCode = branchCode
-                    ))
-            } else null
             CapturePhotoScreen(
                 account = account,
                 branchCode = branchCode,
                 onBack = { navController.popBackStack() },
-                onCaptured = { tempPath, mirrorHorizontally ->
-                    if (captureViewModel?.uiState?.value?.branch != null) {
-                        captureViewModel.saveCapturedPhoto(tempPath, null, null, false)
-                    } else {
-                        navController.previousBackStackEntry?.savedStateHandle?.set("captured_path", tempPath)
-                        navController.previousBackStackEntry?.savedStateHandle?.set("captured_mirror_horizontally", false)
-                    }
+                onCaptured = { tempPath, _ ->
+                    container.captureController.submit(java.io.File(tempPath), account, branchCode,
+                        snapshot = branchSnapshot.value)
                 }
             )
         }
