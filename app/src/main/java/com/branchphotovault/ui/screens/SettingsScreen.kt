@@ -84,6 +84,9 @@ fun SettingsScreen(
                 onSelected = viewModel::updateThemeMode,
                 modifier = Modifier.fillMaxWidth()
             )
+            Card(Modifier.fillMaxWidth()) {
+                com.phantom.camera.core.FrontZoomSlider(Modifier.padding(16.dp))
+            }
             KeeperUpdatesCard(modifier = Modifier.fillMaxWidth())
             PhotoTransferCard()
             OutlinedTextField(
