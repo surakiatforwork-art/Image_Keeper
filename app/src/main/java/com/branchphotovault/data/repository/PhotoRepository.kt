@@ -105,14 +105,12 @@ class PhotoRepository(
     suspend fun importPhoto(
         branch: BranchEntity,
         sourceUri: Uri,
-        routeAtCapture: Int?,
         note: String?
     ): PhotoEntity = serializedPhotoWork {
         val imageLongEdge = settingsRepository.getImageLongEdge()
         val aspectRatioOption = ImageAspectRatioOption.fromKey(settingsRepository.getImageAspectRatioKey())
         savePhoto(
             branch = branch,
-            routeAtCapture = routeAtCapture,
             note = note
         ) { mainFile, thumbFile ->
             imageProcessor.processUri(
@@ -128,7 +126,6 @@ class PhotoRepository(
     suspend fun saveCapturedPhoto(
         branch: BranchEntity,
         tempFilePath: String,
-        routeAtCapture: Int?,
         note: String?,
         mirrorHorizontally: Boolean,
         jobId: String? = null,
@@ -145,7 +142,6 @@ class PhotoRepository(
             com.phantom.camera.core.DurablePhotoFile.sync(sourceFile)
             val photo = savePhoto(
                 branch = branch,
-                routeAtCapture = routeAtCapture,
                 note = note,
                 photoId = jobId ?: UUID.randomUUID().toString(),
                 createdAt = capturedAt,
@@ -291,7 +287,6 @@ class PhotoRepository(
 
     private suspend fun savePhoto(
         branch: BranchEntity,
-        routeAtCapture: Int?,
         note: String?,
         photoId: String = UUID.randomUUID().toString(),
         createdAt: Long = System.currentTimeMillis(),
@@ -330,7 +325,7 @@ class PhotoRepository(
                 account = branch.account,
                 branchCode = branch.branchCode,
                 shopName = branch.shopName,
-                routeAtCapture = routeAtCapture,
+                routeAtCapture = null,
                 localMainPath = mainFile.absolutePath,
                 localThumbPath = thumbFile.absolutePath,
                 createdAt = createdAt,

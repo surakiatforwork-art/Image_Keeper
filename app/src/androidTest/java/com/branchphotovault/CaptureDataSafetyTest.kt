@@ -91,14 +91,14 @@ class CaptureDataSafetyTest {
                 override suspend fun insert(photo: PhotoEntity) { throw IllegalStateException("test insert failure") }
             }
             fun repository(d: PhotoDao) = PhotoRepository(d, db.branchDao(), settings, ImageProcessor(ctx), MediaStoreExporter(ctx), ctx)
-            val failed = runCatching { repository(fault).saveCapturedPhoto(branch,source.absolutePath,null,null,false) }
+            val failed = runCatching { repository(fault).saveCapturedPhoto(branch,source.absolutePath,null,false) }
             assertTrue(failed.isFailure)
             assertArrayEquals(original,source.readBytes())
             assertTrue(dao.getAllForTransfer().isEmpty())
             assertFalse(File(files, "photos").walkTopDown().any { it.isFile })
             assertFalse(File(files, "thumbs").walkTopDown().any { it.isFile })
             val repo = repository(dao)
-            val saved = repo.saveCapturedPhoto(branch,source.absolutePath,null,null,false)
+            val saved = repo.saveCapturedPhoto(branch,source.absolutePath,null,false)
             assertFalse(source.exists())
             assertTrue(File(saved.localMainPath).isFile)
             assertTrue(File(saved.localThumbPath).isFile)

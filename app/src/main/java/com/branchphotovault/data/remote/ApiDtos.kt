@@ -1,7 +1,6 @@
 package com.branchphotovault.data.remote
 
 import com.branchphotovault.data.local.BranchEntity
-import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
@@ -40,8 +39,6 @@ data class BranchDto(
     val account: String,
     val branchCode: String,
     val shopName: String,
-    @Json(name = "route")
-    val route: Int? = null,
     val rowNumber: Int? = null
 )
 
@@ -50,7 +47,7 @@ fun BranchDto.toEntity(updatedAt: String?): BranchEntity {
         account = account.trim(),
         branchCode = branchCode.trim(),
         shopName = shopName.trim(),
-        currentRoute = route,
+        currentRoute = null,
         rowNumber = rowNumber,
         updatedAt = updatedAt
     )

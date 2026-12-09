@@ -156,7 +156,7 @@ class BranchPreviewViewModel(
                 var failed = 0
                 for (uri in sources) {
                     try {
-                        photoRepository.importPhoto(branch, uri, routeAtCapture = null, note = note)
+                        photoRepository.importPhoto(branch, uri, note = note)
                         imported++
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { failed++ }
@@ -170,14 +170,13 @@ class BranchPreviewViewModel(
 
     fun saveCapturedPhoto(
         tempFilePath: String,
-        routeAtCapture: Int?,
         note: String?,
         mirrorHorizontally: Boolean
     ) {
         val branch = uiState.value.branch
         val controller = captureController
         if (controller != null) {
-            controller.submit(java.io.File(tempFilePath), account, branchCode, routeAtCapture, note, branch)
+            controller.submit(java.io.File(tempFilePath), account, branchCode, note, branch)
             return
         }
         if (branch == null) return
@@ -187,7 +186,6 @@ class BranchPreviewViewModel(
                 photoRepository.saveCapturedPhoto(
                     branch = branch,
                     tempFilePath = tempFilePath,
-                    routeAtCapture = routeAtCapture,
                     note = note,
                     mirrorHorizontally = mirrorHorizontally
                 )
@@ -196,22 +194,6 @@ class BranchPreviewViewModel(
             catch (error: Exception) {
                 android.util.Log.e("PhantomCameraCore", "Capture save failed", error)
                 message.value = "เธเธฑเธเธ—เธถเธเธ เธฒเธเนเธกเนเธชเธณเน€เธฃเนเธ เธ•เนเธเธเธเธฑเธเธ—เธตเนเธ–เนเธฒเธขเนเธ”เนเธเธฐเธขเธฑเธเธ–เธนเธเน€เธเนเธเนเธงเน"
-            } finally {
-                endOperation()
-            }
-        }
-    }
-
-    fun updateRoute(newRoute: Int?) {
-        val branch = uiState.value.branch ?: return
-
-        viewModelScope.launch {
-            beginOperation()
-            try {
-                branchRepository.updateRoute(branch = branch, newRoute = newRoute)
-                message.value = "Route updated."
-            } catch (error: Exception) {
-                message.value = error.message ?: "Route update failed."
             } finally {
                 endOperation()
             }

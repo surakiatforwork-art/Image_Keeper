@@ -8,7 +8,6 @@ object AppConfig {
     const val ACTION_HEALTH = "health"
     const val ACTION_BRANCHES = "branches"
     const val ACTION_ADD_BRANCH = "addBranch"
-    const val ACTION_UPDATE_ROUTE = "updateRoute"
 
     const val FOLDER_PHOTOS = "photos"
     const val FOLDER_THUMBS = "thumbs"

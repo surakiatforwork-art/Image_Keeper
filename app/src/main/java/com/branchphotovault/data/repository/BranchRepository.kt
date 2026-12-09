@@ -39,8 +39,6 @@ class BranchRepository(
         return branchDao.observeBranch(account = account, branchCode = branchCode)
     }
 
-    fun observeAvailableRoutes(): Flow<List<Int>> = branchDao.observeAvailableRoutes()
-
     suspend fun syncBranches(): Int {
         val baseUrl = requireConfiguredBaseUrl()
         val response = service.branches(url = baseUrl)
@@ -57,8 +55,7 @@ class BranchRepository(
     suspend fun addBranch(
         account: String,
         branchCode: String,
-        shopName: String,
-        currentRoute: Int?
+        shopName: String
     ): BranchEntity {
         val normalizedAccount = account.trim()
         val normalizedBranchCode = branchCode.trim()
@@ -77,8 +74,7 @@ class BranchRepository(
             url = baseUrl,
             account = normalizedAccount,
             branchCode = normalizedBranchCode,
-            shopName = normalizedShopName,
-            route = currentRoute
+            shopName = normalizedShopName
         )
         if (!response.ok) {
             throw IllegalStateException(response.requireOkMessage())
@@ -89,33 +85,12 @@ class BranchRepository(
             account = normalizedAccount,
             branchCode = normalizedBranchCode,
             shopName = normalizedShopName,
-            currentRoute = currentRoute,
+            currentRoute = null,
             rowNumber = null,
             updatedAt = updatedAt
         )
         branchDao.upsert(entity)
         return entity
-    }
-
-    suspend fun updateRoute(branch: BranchEntity, newRoute: Int?): BranchEntity {
-        val baseUrl = requireConfiguredBaseUrl()
-        val response = service.updateRoute(
-            url = baseUrl,
-            account = branch.account,
-            branchCode = branch.branchCode,
-            route = newRoute,
-            rowNumber = branch.rowNumber
-        )
-        if (!response.ok) {
-            throw IllegalStateException(response.requireOkMessage())
-        }
-
-        val updated = branch.copy(
-            currentRoute = newRoute,
-            updatedAt = response.updatedAt ?: DateTimeUtils.nowFormatted()
-        )
-        branchDao.upsert(updated)
-        return updated
     }
 
     suspend fun healthCheck() {

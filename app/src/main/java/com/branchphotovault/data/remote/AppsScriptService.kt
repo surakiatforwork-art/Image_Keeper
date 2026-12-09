@@ -29,19 +29,7 @@ interface AppsScriptService {
         @Field("action") action: String = AppConfig.ACTION_ADD_BRANCH,
         @Field("account") account: String,
         @Field("branchCode") branchCode: String,
-        @Field("shopName") shopName: String,
-        @Field("route") route: Int?
+        @Field("shopName") shopName: String
     ): MutationResponse
 
-    @FormUrlEncoded
-    @POST
-    suspend fun updateRoute(
-        @Url url: String,
-        @Field("action") action: String = AppConfig.ACTION_UPDATE_ROUTE,
-        @Field("account") account: String,
-        @Field("branchCode") branchCode: String,
-        @Field("route") route: Int?,
-        @Field("rowNumber") rowNumber: Int?
-    ): MutationResponse
 }
-

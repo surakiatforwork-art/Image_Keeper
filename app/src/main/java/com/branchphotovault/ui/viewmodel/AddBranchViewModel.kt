@@ -14,7 +14,6 @@ data class AddBranchUiState(
     val account: String = "",
     val branchCode: String = "",
     val shopName: String = "",
-    val routeText: String = "",
     val isSubmitting: Boolean = false,
     val message: String? = null,
     val createdAccount: String? = null,
@@ -42,12 +41,6 @@ class AddBranchViewModel(
         _uiState.update { it.copy(shopName = value) }
     }
 
-    fun updateRouteText(value: String) {
-        _uiState.update { current ->
-            current.copy(routeText = value.filter { it.isDigit() })
-        }
-    }
-
     fun submit() {
         val snapshot = _uiState.value
         if (snapshot.account !in ACCOUNTS || snapshot.branchCode.isBlank() || snapshot.shopName.isBlank()) {
@@ -58,12 +51,10 @@ class AddBranchViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, message = null) }
             try {
-                val route = snapshot.routeText.toIntOrNull()
                 val branch = branchRepository.addBranch(
                     account = snapshot.account,
                     branchCode = snapshot.branchCode,
-                    shopName = snapshot.shopName,
-                    currentRoute = route
+                    shopName = snapshot.shopName
                 )
                 _uiState.update {
                     it.copy(

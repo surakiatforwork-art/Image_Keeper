@@ -4,8 +4,7 @@ var CONFIG = {
   HEADERS: {
     account: 'account',
     branchCode: 'branchCode',
-    shopName: 'shopName',
-    route: 'route'
+    shopName: 'shopName'
   },
   ACTIONS: {
     health: 'health',
@@ -41,7 +40,7 @@ function doPost(e) {
       case CONFIG.ACTIONS.addBranch:
         return jsonOutput_(handleAddBranch_(request));
       case CONFIG.ACTIONS.updateRoute:
-        return jsonOutput_(handleUpdateRoute_(request));
+        return jsonOutput_(errorResponse_(action, 'Route is no longer supported.'));
       default:
         return jsonOutput_(errorResponse_(action, 'Unsupported POST action.'));
     }
@@ -105,7 +104,6 @@ function handleAddBranch_(request) {
   var account = normalizeText_(request.account, true);
   var branchCode = normalizeText_(request.branchCode, true);
   var shopName = normalizeText_(request.shopName, false);
-  var route = normalizeRoute_(request.route, true);
   var lock = LockService.getScriptLock();
 
   if (!account) {
@@ -135,8 +133,7 @@ function handleAddBranch_(request) {
     var rowData = createRowData_(headerMap, {
       account: account,
       branchCode: branchCode,
-      shopName: shopName,
-      route: route
+      shopName: shopName
     });
 
     sheet.appendRow(rowData);
@@ -145,7 +142,6 @@ function handleAddBranch_(request) {
       account: account,
       branchCode: branchCode,
       shopName: shopName,
-      route: route,
       rowNumber: rowNumber
     };
 
@@ -161,79 +157,6 @@ function handleAddBranch_(request) {
   } finally {
     lock.releaseLock();
   }
-}
-
-function handleUpdateRoute_(request) {
-  var sheet = getSheet_();
-  var spreadsheet = sheet.getParent();
-  var headerMap = getHeaderMap_(sheet);
-  var account = normalizeText_(request.account, true);
-  var branchCode = normalizeText_(request.branchCode, true);
-  var route = normalizeRoute_(request.route, true);
-  var rowNumber = toIntegerOrNull_(request.rowNumber);
-  var lock = LockService.getScriptLock();
-
-  if (!account) {
-    throw new Error('account is required.');
-  }
-  if (!branchCode) {
-    throw new Error('branchCode is required.');
-  }
-
-  lock.waitLock(30000);
-  try {
-    var target = resolveBranchForUpdate_(sheet, headerMap, account, branchCode, rowNumber);
-    if (!target) {
-      return {
-        ok: false,
-        action: CONFIG.ACTIONS.updateRoute,
-        message: 'Branch not found.',
-        error: 'BRANCH_NOT_FOUND',
-        updatedAt: formatDateTime_(new Date())
-      };
-    }
-
-    var routeColumn = headerMap[CONFIG.HEADERS.route];
-    sheet.getRange(target.rowNumber, routeColumn).setValue(route === null ? '' : route);
-
-    var updatedItem = {
-      account: account,
-      branchCode: branchCode,
-      shopName: target.item.shopName,
-      route: route,
-      rowNumber: target.rowNumber
-    };
-
-    return {
-      ok: true,
-      action: CONFIG.ACTIONS.updateRoute,
-      message: 'Route updated successfully.',
-      spreadsheetName: spreadsheet.getName(),
-      sheet: sheet.getName(),
-      item: updatedItem,
-      updatedAt: formatDateTime_(getSpreadsheetLastUpdated_(spreadsheet))
-    };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function resolveBranchForUpdate_(sheet, headerMap, account, branchCode, rowNumber) {
-  if (rowNumber && rowNumber >= 2 && rowNumber <= sheet.getLastRow()) {
-    var row = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0];
-    var item = mapRowToBranchItem_(row, rowNumber, headerMap);
-    if (
-      normalizeText_(item.account, true) === account &&
-      normalizeText_(item.branchCode, true) === branchCode
-    ) {
-      return {
-        rowNumber: rowNumber,
-        item: item
-      };
-    }
-  }
-
-  return findBranchRow_(sheet, headerMap, account, branchCode);
 }
 
 function findBranchRow_(sheet, headerMap, account, branchCode) {
@@ -301,7 +224,6 @@ function getHeaderMap_(sheet) {
   assertRequiredHeader_(headerMap, CONFIG.HEADERS.account);
   assertRequiredHeader_(headerMap, CONFIG.HEADERS.branchCode);
   assertRequiredHeader_(headerMap, CONFIG.HEADERS.shopName);
-  assertRequiredHeader_(headerMap, CONFIG.HEADERS.route);
 
   return headerMap;
 }
@@ -317,7 +239,6 @@ function mapRowToBranchItem_(row, rowNumber, headerMap) {
     account: getCellByHeader_(row, headerMap, CONFIG.HEADERS.account),
     branchCode: getCellByHeader_(row, headerMap, CONFIG.HEADERS.branchCode),
     shopName: getCellByHeader_(row, headerMap, CONFIG.HEADERS.shopName),
-    route: toIntegerOrNull_(getCellByHeader_(row, headerMap, CONFIG.HEADERS.route)),
     rowNumber: rowNumber
   };
 }
@@ -338,7 +259,6 @@ function createRowData_(headerMap, payload) {
   rowData[headerMap[CONFIG.HEADERS.account] - 1] = payload.account;
   rowData[headerMap[CONFIG.HEADERS.branchCode] - 1] = payload.branchCode;
   rowData[headerMap[CONFIG.HEADERS.shopName] - 1] = payload.shopName;
-  rowData[headerMap[CONFIG.HEADERS.route] - 1] = payload.route === null ? '' : payload.route;
 
   return rowData;
 }
@@ -409,28 +329,6 @@ function normalizeText_(value, upperCase) {
 
   var text = String(value).trim();
   return upperCase ? text.toUpperCase() : text;
-}
-
-function normalizeRoute_(value, allowBlank) {
-  if (value === null || value === undefined || String(value).trim() === '') {
-    return allowBlank ? null : 0;
-  }
-
-  var route = parseInt(String(value).trim(), 10);
-  if (isNaN(route)) {
-    throw new Error('route must be an integer.');
-  }
-
-  return route;
-}
-
-function toIntegerOrNull_(value) {
-  if (value === null || value === undefined || String(value).trim() === '') {
-    return null;
-  }
-
-  var parsed = parseInt(String(value).trim(), 10);
-  return isNaN(parsed) ? null : parsed;
 }
 
 function getSpreadsheetLastUpdated_(spreadsheet) {

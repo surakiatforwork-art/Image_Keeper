@@ -80,7 +80,6 @@ import com.branchphotovault.ui.components.GalleryViewOptionsMenu
 import com.branchphotovault.ui.components.BranchPhotoListItem
 import com.branchphotovault.data.repository.GalleryLayout
 import com.branchphotovault.data.repository.GalleryPhotoSort
-import com.branchphotovault.ui.components.RouteBadge
 import com.branchphotovault.ui.viewmodel.BranchPreviewViewModel
 import kotlinx.coroutines.launch
 import java.io.File
@@ -116,7 +115,6 @@ fun BranchPreviewScreen(
     }
     val context = LocalContext.current
 
-    val defaultRouteAtCapture: Int? = null
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showSendConfirmation by remember { mutableStateOf(false) }
 
@@ -148,7 +146,6 @@ fun BranchPreviewScreen(
         if (!capturedTempPath.isNullOrBlank()) {
             viewModel.saveCapturedPhoto(
                 tempFilePath = capturedTempPath,
-                routeAtCapture = defaultRouteAtCapture,
                 note = null,
                 mirrorHorizontally = capturedMirrorHorizontally
             )

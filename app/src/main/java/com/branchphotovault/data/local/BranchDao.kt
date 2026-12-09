@@ -43,9 +43,6 @@ abstract class BranchDao {
     )
     abstract suspend fun getBranch(account: String, branchCode: String): BranchEntity?
 
-    @Query("SELECT DISTINCT currentRoute FROM branches WHERE currentRoute IS NOT NULL ORDER BY currentRoute")
-    abstract fun observeAvailableRoutes(): Flow<List<Int>>
-
     @Upsert
     abstract suspend fun upsert(branch: BranchEntity)
 
