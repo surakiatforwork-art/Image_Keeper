@@ -10,6 +10,17 @@ import com.branchphotovault.ui.components.GlassSecondaryButton as OutlinedButton
 import com.branchphotovault.ui.components.GlassTextField as OutlinedTextField
 import com.branchphotovault.ui.components.GlassDialog as AlertDialog
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.branchphotovault.data.repository.BackupExport
+import com.branchphotovault.data.repository.BackupPhase
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -30,16 +41,25 @@ internal fun PhotoTransferCard() {
     var menu by remember { mutableStateOf(false) }
     var from by remember { mutableStateOf("") }
     var through by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val backup by remember(context.applicationContext) { BackupExport.observe(context) }.collectAsStateWithLifecycle()
+    var importBusy by remember { mutableStateOf(false) }
+    val busy = importBusy || backup.active
+    var confirmCancel by remember { mutableStateOf(false) }
+    var choosingDestination by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var pendingFilter by remember { mutableStateOf(TransferFilter()) }
+    var pendingFilter by rememberSaveable(stateSaver = listSaver<TransferFilter, String>(
+        save = { listOf(it.from?.toString().orEmpty(), it.through?.toString().orEmpty(), it.shop?.first.orEmpty(), it.shop?.second.orEmpty()) },
+        restore = { TransferFilter(it[0].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
+            it[1].takeIf(String::isNotEmpty)?.let(LocalDate::parse),
+            if(it[2].isNotEmpty() && it[3].isNotEmpty()) it[2] to it[3] else null) }
+    )) { mutableStateOf(TransferFilter()) }
     var importUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var importShops by remember { mutableStateOf(emptyList<PhotoEntity>()) }
     var importShop by remember { mutableStateOf<Pair<String, String>?>(null) }
     var importMenu by remember { mutableStateOf(false) }
 
     fun launchTransfer(task: suspend () -> String) {
-        busy = true
+        importBusy = true
         status = "กำลังถ่ายโอนรูป โปรดอยู่ในหน้านี้จนเสร็จ"
         scope.launch {
             try {
@@ -49,7 +69,7 @@ internal fun PhotoTransferCard() {
             } catch (error: Exception) {
                 status = "ถ่ายโอนไม่สำเร็จ: ${error.message.orEmpty()}"
             } finally {
-                busy = false
+                importBusy = false
             }
         }
     }
@@ -65,7 +85,31 @@ internal fun PhotoTransferCard() {
     }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) launchTransfer { "ส่งออก ${transfer.export(uri, pendingFilter)} รูปแล้ว" }
+        choosingDestination = false
+        if (uri != null) {
+            status = ""
+            BackupExport.start(context, uri, pendingFilter)
+        }
+    }
+    fun chooseDestination() {
+        choosingDestination = true
+        export.launch("Keeper-" + LocalDate.now() + ".zip")
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // Export works even if notifications are denied. Progress remains in Settings.
+        chooseDestination()
+    }
+    if (confirmCancel) {
+        AlertDialog(
+            onDismissRequest = { confirmCancel = false },
+            title = { Text("ยกเลิกการสำรองข้อมูล?") },
+            text = { Text("ไฟล์ ZIP ที่ยังไม่สมบูรณ์จะถูกจัดการ โดยไม่ลบหรือแก้ไขรูปภาพเดิม") },
+            confirmButton = { TextButton(onClick = {
+                confirmCancel = false
+                BackupExport.cancel(context)
+            }) { Text("ยืนยันยกเลิก", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("ทำงานต่อ") } }
+        )
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) launchTransfer {
@@ -140,14 +184,61 @@ internal fun PhotoTransferCard() {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !busy, onClick = {
-                    filter()?.let { pendingFilter = it; export.launch("Keeper-${LocalDate.now()}.zip") }
+                Button(enabled = !busy && !choosingDestination, onClick = {
+                    filter()?.let {
+                        pendingFilter = it
+                        status = ""
+                        choosingDestination = true
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else chooseDestination()
+                    }
                 }) { Text("ส่งออก ZIP") }
                 OutlinedButton(enabled = !busy, onClick = {
                     filter()?.let { pendingFilter = it; import.launch(arrayOf("application/zip", "application/octet-stream")) }
                 }) { Text("นำเข้า ZIP") }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (importBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (backup.phase != BackupPhase.IDLE) {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                val progress = backup.progress
+                if (backup.active) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(when (backup.phase) {
+                            BackupPhase.CANCELLING -> "กำลังยกเลิก…"
+                            BackupPhase.PREPARING -> "กำลังเตรียมสำรองข้อมูล…"
+                            else -> if (backup.percent >= 99) "กำลังปิดไฟล์ ZIP…" else "กำลังสำรองข้อมูล"
+                        }, style = MaterialTheme.typography.titleSmall)
+                        if (progress != null && backup.phase != BackupPhase.CANCELLING)
+                            Text(backup.percent.toString() + "%", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (progress == null || backup.phase == BackupPhase.CANCELLING) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        val animated by animateFloatAsState(
+                            targetValue = progress.fraction.coerceAtMost(.99f),
+                            animationSpec = tween(220), label = "backupProgress")
+                        LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
+                        Text(progress.photos.toString() + " / " + progress.totalPhotos + " รูป · " +
+                            android.text.format.Formatter.formatFileSize(context, progress.bytes) + " / " +
+                            android.text.format.Formatter.formatFileSize(context, progress.totalBytes),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("ออกจากหน้านี้หรือสลับแอปได้ งานจะทำต่อในเบื้องหลัง", style = MaterialTheme.typography.bodySmall)
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        Text("เปิดสิทธิ์แจ้งเตือนเพื่อดูความคืบหน้าและยกเลิกจากแถบแจ้งเตือน", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(enabled = backup.phase != BackupPhase.CANCELLING,
+                        modifier = Modifier.fillMaxWidth(), onClick = { confirmCancel = true }) {
+                        Text("ยกเลิกการส่งออก", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Text(backup.message, style = MaterialTheme.typography.bodyMedium,
+                        color = if(backup.phase == BackupPhase.FAILED || backup.phase == BackupPhase.INTERRUPTED)
+                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                }
+            }
             if (status.isNotEmpty()) Text(status,
                 style=MaterialTheme.typography.bodySmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)

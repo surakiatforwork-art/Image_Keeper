@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class BranchDao {
+    @Query("SELECT * FROM branches")
+    abstract suspend fun getAllForTransfer(): List<BranchEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertForTransfer(branch: BranchEntity): Long
 

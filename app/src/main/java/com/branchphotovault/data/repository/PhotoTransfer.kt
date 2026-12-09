@@ -17,9 +17,7 @@ import java.io.InputStream
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
-import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 
 data class TransferFilter(val from: LocalDate? = null, val through: LocalDate? = null, val shop: Pair<String, String>? = null) {
     fun matches(photo: PhotoEntity): Boolean {
@@ -52,27 +50,32 @@ class PhotoTransfer(context: Context) {
         }
     }
 
-    suspend fun export(uri: Uri, filter: TransferFilter): Int = withContext(Dispatchers.IO) {
-        val photos = db.photoDao().getAllForTransfer().filter(filter::matches)
-        require(photos.isNotEmpty()) { "No photos match the filter." }
-        val branches = photos.distinctBy { it.account to it.branchCode }.map { photo ->
-            db.branchDao().getBranch(photo.account, photo.branchCode)
-                ?: BranchEntity(photo.account, photo.branchCode, photo.shopName, photo.routeAtCapture, null, null)
+    suspend fun export(uri: Uri, filter: TransferFilter, onProgress: (BackupProgress) -> Unit = {}): Int = withContext(Dispatchers.IO) {
+        // One consistent metadata snapshot, without holding a DB lock during I/O.
+        val (photos, branches) = db.withTransaction {
+            val selected = db.photoDao().getAllForTransfer().filter(filter::matches)
+            require(selected.isNotEmpty()) { "No photos match the filter." }
+            val branchMap = db.branchDao().getAllForTransfer().associateBy { it.account to it.branchCode }
+            val branchList = selected.distinctBy { it.account to it.branchCode }.map { photo ->
+                branchMap[photo.account to photo.branchCode]
+                    ?: BranchEntity(photo.account, photo.branchCode, photo.shopName, photo.routeAtCapture, null, null)
+            }
+            selected to branchList
         }
         val manifest = TransferManifest(FORMAT, photos.map { it.copy(localMainPath = "", localThumbPath = "") }, branches)
-        ZipOutputStream(requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).buffered()).use { zip ->
-            zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write(adapter.toJson(manifest).toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-            photos.forEachIndexed { i, photo ->
-                ensureActive()
-                listOf(photo.localMainPath, photo.localThumbPath).forEachIndexed { variant, path ->
-                    zip.putNextEntry(ZipEntry("photos/$i-$variant.jpg"))
-                    File(path).inputStream().use { it.copyTo(zip) }
-                    zip.closeEntry()
-                }
-            }
+        val bytes = adapter.toJson(manifest).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= 32*1024*1024 && photos.size <= 100_000) { "Backup exceeds supported import limits." }
+        val images = photos.map { photo ->
+            ensureActive()
+            require(photo.id.isNotBlank() && photo.account.isNotBlank() && photo.branchCode.isNotBlank() && photo.createdAt > 0) { "Invalid photo metadata." }
+            BackupZipWriter.inspect(File(photo.localMainPath)) to BackupZipWriter.inspect(File(photo.localThumbPath))
         }
+        ensureActive()
+        val job = kotlin.coroutines.coroutineContext
+        BackupZipWriter.write(
+            requireNotNull(app.contentResolver.openOutputStream(uri, "wt")) { "Cannot open backup destination." },
+            bytes, images, check = { job.ensureActive() }, progress = onProgress
+        )
         photos.size
     }
 
