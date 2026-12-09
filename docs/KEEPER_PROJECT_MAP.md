@@ -53,3 +53,5 @@ flowchart TD
 - Isolated QA build PASS: 73 JVM tests, 0 failures/errors/skips, debug and instrumentation APKs compiled, KEEPER_QA_EXIT=0 (keeper-no-route-qa-build-2.log). First new DTO test failed due to missing KotlinJsonAdapterFactory in test only, fixed to match AppContainer. Local Apps Script mock still PASS. Device tests NOT run: ADB unauthorized. No production sheet or deployment edits.
 
 - 2026-12-10: remote HEAD 7261010 verified; expanded Apps Script mock GET branches, POST addBranch, duplicate rejection, legacy route mutation rejection and preservation of old route values PASS on all three header layouts. ADB emulator-5580 still unauthorized. Instrumentation and live deployment remain blocked; production sheet unchanged.
+
+- 2026-12-10: physical V2408A Android 15 ADB connected. Verified APK package com.branchphotovault.backupqa and test package before installing. Instrumentation OK (4 tests): CaptureMigrationTest, BackupRestoreRoundTripTest and two CaptureDataSafetyTest cases. Log keeper-no-route-device-qa.log. MainActivity cold launch OK; interactive camera smoke and deployed backend verification still pending. Production app and sheet untouched.
