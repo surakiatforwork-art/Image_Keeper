@@ -17,3 +17,30 @@ for (const headers of [['account','branchCode','shopName'],['account','branchCod
 }
 assert.throws(()=>c.getHeaderMap_({getLastRow:()=>2,getLastColumn:()=>2,getRange:()=>({getValues:()=>[['account','branchCode']]})}),/shopName/);
 console.log('PASS: 3-column, legacy 4-column, reordered headers, required header validation');
+
+for (const headers of [['account','branchCode','shopName'],['account','branchCode','shopName','route'],['shopName','route','branchCode','account']]) {
+  const rows=[headers,headers.map(h=>({account:'LAWSON',branchCode:'P3638',shopName:'Existing',route:7})[h])];
+  let locked=false;
+  const sheet={getLastRow:()=>rows.length,getLastColumn:()=>headers.length,
+    getRange:(r,col,n,w)=>({getValues:()=>rows.slice(r-1,r-1+n).map(x=>x.slice(col-1,col-1+w))}),
+    appendRow:r=>{assert.equal(locked,true);rows.push(r);},
+    getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock'}),getName:()=> 'GBKK4_List'};
+  c.getSheet_=()=>sheet;
+  c.formatDateTime_=()=> '2026-12-10T00:00:00Z';
+  c.LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(locked,false);locked=true;},releaseLock:()=>{locked=false;}})};
+  c.jsonOutput_=p=>p;
+  let response=c.doGet({parameter:{action:'branches'}});
+  assert.equal(response.ok,true);assert.equal(response.count,1);
+  assert.equal(response.items[0].branchCode,'P3638');assert.equal('route' in response.items[0],false);
+  response=c.doPost({parameter:{action:'addBranch',account:' lawson ',branchCode:' p9999 ',shopName:'New',route:'99'}});
+  assert.equal(response.ok,true);assert.equal(response.item.branchCode,'P9999');assert.equal('route' in response.item,false);
+  assert.equal(locked,false);
+  if(headers.includes('route')) {assert.equal(rows[1][headers.indexOf('route')],7);assert.equal(rows[2][headers.indexOf('route')],'');}
+  response=c.doPost({parameter:{action:'addBranch',account:'LAWSON',branchCode:'P9999',shopName:'Duplicate'}});
+  assert.equal(response.error,'DUPLICATE_BRANCH');assert.equal(rows.length,3);assert.equal(locked,false);
+  response=c.doPost({parameter:{action:'updateRoute',account:'LAWSON',branchCode:'P3638',route:'3'}});
+  assert.equal(response.ok,false);assert.equal(rows.length,3);
+  if(headers.includes('route')) assert.equal(rows[1][headers.indexOf('route')],7);
+  response=c.doGet({parameter:{action:'branches'}});assert.equal(response.count,2);
+}
+console.log('PASS: GET branches, POST addBranch, duplicate rejection, legacy mutation rejection and legacy value preservation');
