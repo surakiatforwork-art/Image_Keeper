@@ -19,6 +19,9 @@ abstract class BranchDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertForTransfer(branch: BranchEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertAllForTransfer(branches: List<BranchEntity>): List<Long>
+
     @RawQuery(observedEntities = [BranchEntity::class, PhotoEntity::class])
     abstract fun observeBranchListItems(query: SupportSQLiteQuery): Flow<List<BranchListItem>>
 

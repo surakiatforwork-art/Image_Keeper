@@ -7,8 +7,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 internal data class BackupImage(val file: File, val size: Long, val modified: Long)
-data class BackupProgress(val photos: Int, val totalPhotos: Int, val bytes: Long, val totalBytes: Long) {
-    val fraction: Float get() = if (totalBytes > 0) (bytes.toDouble()/totalBytes).toFloat().coerceIn(0f, 1f) else 0f
+data class BackupProgress(val photos: Int, val totalPhotos: Int, val bytes: Long, val totalBytes: Long,
+    val staged: Int = 0, val skipped: Int = 0, val conflicts: Int = 0, val filtered: Int = 0) {
+    val fraction: Float get() = if (totalBytes > 0) (bytes.toDouble()/totalBytes).toFloat().coerceIn(0f, 1f) else if (totalPhotos > 0) (photos.toFloat()/totalPhotos).coerceIn(0f,1f) else 0f
 }
 
 internal object BackupZipWriter {

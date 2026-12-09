@@ -14,8 +14,8 @@ android {
         applicationId = "com.branchphotovault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 78
-        versionName = "1.4.17-beta.1"
+        versionCode = 79
+        versionName = "1.4.17-beta.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -25,6 +25,8 @@ android {
 
     buildTypes {
         debug {
+            // Isolated QA install: never shares real Keeper data.
+            if (providers.gradleProperty("backupQa").orNull == "true") applicationIdSuffix = ".backupqa"
             // Original package + matching signing key preserve Image Keeper data.
             // No applicationIdSuffix: this is an in-place user-approved upgrade.
         }

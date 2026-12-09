@@ -102,8 +102,8 @@ internal fun PhotoTransferCard() {
     if (confirmCancel) {
         AlertDialog(
             onDismissRequest = { confirmCancel = false },
-            title = { Text("ยกเลิกการสำรองข้อมูล?") },
-            text = { Text("ไฟล์ ZIP ที่ยังไม่สมบูรณ์จะถูกจัดการ โดยไม่ลบหรือแก้ไขรูปภาพเดิม") },
+            title = { Text(if(backup.importing) "ยกเลิกการนำเข้า?" else "ยกเลิกการสำรองข้อมูล?") },
+            text = { Text(if(backup.importing) "จะลบเฉพาะไฟล์ชั่วคราว ไม่แก้ไขไฟล์ ZIP หรือภาพที่มีอยู่เดิม" else "ไฟล์ ZIP ที่ยังไม่สมบูรณ์จะถูกจัดการ โดยไม่ลบหรือแก้ไขรูปภาพเดิม") },
             confirmButton = { TextButton(onClick = {
                 confirmCancel = false
                 BackupExport.cancel(context)
@@ -112,12 +112,16 @@ internal fun PhotoTransferCard() {
         )
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) launchTransfer {
+        choosingDestination = false
+        if (uri != null && !backup.active) launchTransfer {
             importShops = transfer.archiveShops(uri)
             importShop = pendingFilter.shop?.takeIf { key -> importShops.any { (it.account to it.branchCode) == key } }
             importUri = uri
             ""
         }
+    }
+    val importNotificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        import.launch(arrayOf("application/zip", "application/octet-stream"))
     }
     importUri?.let { uri ->
         AlertDialog(
@@ -141,13 +145,11 @@ internal fun PhotoTransferCard() {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(enabled = !busy, onClick = {
                 val selectedFilter = pendingFilter.copy(shop = importShop)
                 importUri = null
-                launchTransfer {
-                    val result = transfer.import(uri, selectedFilter)
-                    "นำเข้า ${result.imported} รูป · ข้ามรูปที่มีอยู่แล้ว ${result.skipped} รูป"
-                }
+                status = ""
+                BackupExport.start(context, uri, selectedFilter, importing = true)
             }) { Text("นำเข้า") } },
             dismissButton = { TextButton(onClick = { importUri = null }) { Text("ยกเลิก") } }
         )
@@ -195,8 +197,15 @@ internal fun PhotoTransferCard() {
                         } else chooseDestination()
                     }
                 }) { Text("ส่งออก ZIP") }
-                OutlinedButton(enabled = !busy, onClick = {
-                    filter()?.let { pendingFilter = it; import.launch(arrayOf("application/zip", "application/octet-stream")) }
+                OutlinedButton(enabled = !busy && !choosingDestination, onClick = {
+                    filter()?.let {
+                        pendingFilter = it
+                        choosingDestination = true
+                        if(Build.VERSION.SDK_INT>=33 &&
+                            ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                            importNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else import.launch(arrayOf("application/zip", "application/octet-stream"))
+                    }
                 }) { Text("นำเข้า ZIP") }
             }
             if (importBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -207,13 +216,14 @@ internal fun PhotoTransferCard() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(when (backup.phase) {
                             BackupPhase.CANCELLING -> "กำลังยกเลิก…"
-                            BackupPhase.PREPARING -> "กำลังเตรียมสำรองข้อมูล…"
-                            else -> if (backup.percent >= 99) "กำลังปิดไฟล์ ZIP…" else "กำลังสำรองข้อมูล"
+                            BackupPhase.PREPARING -> if(backup.importing) "กำลังตรวจสอบไฟล์สำรอง…" else "กำลังเตรียมสำรองข้อมูล…"
+                            BackupPhase.COMMITTING -> "กำลังบันทึกข้อมูลเข้าคลังภาพ…"
+                            else -> if(backup.importing) "กำลังนำเข้าข้อมูล" else if (backup.percent >= 99) "กำลังปิดไฟล์ ZIP…" else "กำลังสำรองข้อมูล"
                         }, style = MaterialTheme.typography.titleSmall)
-                        if (progress != null && backup.phase != BackupPhase.CANCELLING)
+                        if (progress != null && backup.canCancel)
                             Text(backup.percent.toString() + "%", style = MaterialTheme.typography.titleMedium)
                     }
-                    if (progress == null || backup.phase == BackupPhase.CANCELLING) {
+                    if (progress == null || !backup.canCancel) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
                         val animated by animateFloatAsState(
@@ -221,17 +231,24 @@ internal fun PhotoTransferCard() {
                             animationSpec = tween(220), label = "backupProgress")
                         LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
                         Text(progress.photos.toString() + " / " + progress.totalPhotos + " รูป · " +
-                            android.text.format.Formatter.formatFileSize(context, progress.bytes) + " / " +
-                            android.text.format.Formatter.formatFileSize(context, progress.totalBytes),
+                            android.text.format.Formatter.formatFileSize(context, progress.bytes) +
+                            if(progress.totalBytes>0) " / " + android.text.format.Formatter.formatFileSize(context, progress.totalBytes) else "",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if(backup.importing && progress!=null) {
+                        Text("เตรียมนำเข้า " + progress.staged + " · ข้ามซ้ำ " + progress.skipped +
+                            " · ขัดแย้ง " + progress.conflicts + " · นอกตัวกรอง " + progress.filtered,
+                            style=MaterialTheme.typography.bodySmall)
+                        if(backup.phase==BackupPhase.COMMITTING)
+                            Text("กำลังยืนยันข้อมูล ไม่สามารถยกเลิกในขั้นตอนนี้ได้",style=MaterialTheme.typography.bodySmall)
                     }
                     Text("ออกจากหน้านี้หรือสลับแอปได้ งานจะทำต่อในเบื้องหลัง", style = MaterialTheme.typography.bodySmall)
                     if (Build.VERSION.SDK_INT >= 33 &&
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                         Text("เปิดสิทธิ์แจ้งเตือนเพื่อดูความคืบหน้าและยกเลิกจากแถบแจ้งเตือน", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(enabled = backup.phase != BackupPhase.CANCELLING,
+                    OutlinedButton(enabled = backup.canCancel,
                         modifier = Modifier.fillMaxWidth(), onClick = { confirmCancel = true }) {
-                        Text("ยกเลิกการส่งออก", color = MaterialTheme.colorScheme.error)
+                        Text(if(backup.importing) "ยกเลิกการนำเข้า" else "ยกเลิกการส่งออก", color = MaterialTheme.colorScheme.error)
                     }
                 } else {
                     Text(backup.message, style = MaterialTheme.typography.bodyMedium,
