@@ -14,6 +14,55 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BranchFiltersTest {
+    @Test fun smartSearchMatchesMixedOrderAliasesAndRanksExactBranchCodes() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName.endsWith(".backupqa"))
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val rows = listOf(
+                Triple("7-ELEVEN","00497","หมู่บ้านกฤษดานคร"),
+                Triple("7-ELEVEN","14970","กฤษดานคร จุด 2"),
+                Triple("7-ELEVEN","00123","กฤษดานคร ซอย 497"),
+                Triple("CJ MORE","497","กฤษดานคร"),
+                Triple("TOPS","497","Market"),
+                Triple("TOPS DAILY","497","Daily"),
+                Triple("LOTUS'S GO FRESH","228","นวนคร"),
+                Triple("MINI BIG C","21226","บางบัวทอง"),
+                Triple("LAWSON","P0439","O'Neil 100%_shop")
+            )
+            db.branchDao().upsertAll(rows.map { (a,b,n) -> BranchEntity(a,b,n,null,null,null) })
+            db.photoDao().insert(PhotoEntity("fixture","7-ELEVEN","00497","หมู่บ้านกฤษดานคร",null,"unused","unused",10L,"1970-01"))
+            suspend fun search(query: String, account: String? = null, only: Boolean = false,
+                sort: BranchSortOption = BranchSortOption.BRANCH_CODE) =
+                db.branchDao().observeBranchListItems(BranchQueryBuilder.build(query,account,sort,only)).first()
+            val key = "7-ELEVEN" to "00497"
+            for (query in listOf("7-ELEVEN 00497 หมู่บ้านกฤษดานคร","497","0497","00497","กฤษดานคร",
+                "กฤษดานคร 497","497 กฤษดานคร","7-eleven กฤษดา","กฤษดา 7-11 497",
+                "หมู่บ้านกฤษดานคร 000497 7/11","7 eleven · 00497 | กฤษดานคร",
+                "  เซเว่น   497   กฤษดานคร  ")) {
+                val result = search(query)
+                assertTrue("Missing expected result: $query",result.any { (it.account to it.branchCode)==key })
+                if (query.contains("497") && query.contains("กฤษดา"))
+                    assertFalse("Exact code must rank above partial matches: $query",
+                        result.takeWhile { (it.account to it.branchCode)!=key }.any { it.branchCode=="14970" || it.branchCode=="00123" })
+            }
+            assertEquals(key,search("497","7-ELEVEN").first().let { it.account to it.branchCode })
+            assertEquals(listOf("00497"),search("497","7-ELEVEN",true).map { it.branchCode })
+            assertEquals(listOf("CJ MORE"),search("CJ 497").map { it.account })
+            assertEquals(listOf("TOPS"),search("TOPS MARKET 497").map { it.account })
+            assertEquals(listOf("TOPS DAILY"),search("TOPS DAILY 497").map { it.account })
+            assertEquals(listOf("LOTUS'S GO FRESH"),search("LOTUS GO FRESH 228").map { it.account })
+            assertEquals(listOf("MINI BIG C"),search("BIGCMINI 21226").map { it.account })
+            assertEquals(listOf("P0439"),search("lawson p0439 o'neil").map { it.branchCode })
+            assertEquals(listOf("P0439"),search("%_").map { it.branchCode })
+            assertTrue(search("497 ไม่มีร้านนี้").isEmpty())
+            assertTrue(search("497' OR 1=1 --").isEmpty())
+            assertTrue(search("CJ 497","TOPS DAILY").isEmpty())
+            assertEquals(rows.size,search("").size)
+            for (sort in BranchSortOption.entries) assertEquals(key, search("497","7-ELEVEN",false,sort).first().let { it.account to it.branchCode })
+        } finally { db.close() }
+    }
+
     @Test fun timeSortingAndPhotoFilterCombineWithAccountAndSearch() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
