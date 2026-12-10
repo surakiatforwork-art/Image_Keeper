@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import com.branchphotovault.data.local.AppDatabase
 import com.branchphotovault.data.local.BranchEntity
 import com.branchphotovault.data.local.PhotoEntity
+import com.branchphotovault.data.model.KeeperBranchIdentity
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import java.util.zip.CRC32
 data class TransferFilter(val from: LocalDate? = null, val through: LocalDate? = null, val shop: Pair<String, String>? = null) {
     fun matches(photo: PhotoEntity): Boolean {
         val zone = ZoneId.systemDefault()
-        return (shop == null || shop == (photo.account to photo.branchCode)) &&
+        return (shop == null || KeeperBranchIdentity.canonical(shop.first,shop.second) == KeeperBranchIdentity.canonical(photo.account,photo.branchCode)) &&
             (from == null || photo.createdAt >= from.atStartOfDay(zone).toInstant().toEpochMilli()) &&
             (through == null || photo.createdAt < through.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
     }
@@ -51,7 +52,13 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
         }
         require(meta.branches.size <= 100_000 && meta.branches.all { it.account.isNotBlank() && it.branchCode.isNotBlank() } &&
             meta.branches.map { it.account to it.branchCode }.toSet().size == meta.branches.size) { "Invalid branch metadata." }
-        return meta
+        val branches = KeeperBranchIdentity.mergeBranches(meta.branches)
+        val byKey = branches.associateBy { it.account to it.branchCode }
+        val photos = meta.photos.map { photo ->
+            val key = KeeperBranchIdentity.canonical(photo.account,photo.branchCode)
+            KeeperBranchIdentity.normalizePhoto(photo,byKey[key.account to key.branchCode]?.shopName ?: photo.shopName)
+        }
+        return meta.copy(photos=photos,branches=branches)
     }
 
     suspend fun archiveShops(uri: Uri): List<PhotoEntity> = withContext(Dispatchers.IO) {
@@ -145,7 +152,8 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
             }
         }
         fun sameMetadata(a: PhotoEntity, b: PhotoEntity): Boolean =
-            a.copy(localMainPath="",localThumbPath="",shopName="") == b.copy(localMainPath="",localThumbPath="",shopName="")
+            KeeperBranchIdentity.normalizePhoto(a, "").copy(localMainPath="",localThumbPath="") ==
+                KeeperBranchIdentity.normalizePhoto(b, "").copy(localMainPath="",localThumbPath="")
         fun validFiles(p: PhotoEntity): Boolean = listOf(p.localMainPath,p.localThumbPath).all {
             val f=File(it); f.isFile && f.length()>0
         }
@@ -240,7 +248,11 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
                     }
                     branches.chunked(500).forEach { db.branchDao().insertAllForTransfer(it) }
                     added.chunked(500).forEach { chunk ->
-                        val inserted=db.photoDao().insertAllForTransfer(chunk)
+                        val normalized = chunk.map { p ->
+                            val name = db.branchDao().getBranch(p.account,p.branchCode)?.shopName ?: p.shopName
+                            KeeperBranchIdentity.normalizePhoto(p,name)
+                        }
+                        val inserted=db.photoDao().insertAllForTransfer(normalized)
                         check(inserted.size==chunk.size && inserted.all { it!=-1L }) { "Photo ID conflict during commit." }
                     }
                     db.branchDao().refreshPhotoNames()

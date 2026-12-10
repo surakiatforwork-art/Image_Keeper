@@ -3,6 +3,7 @@ package com.branchphotovault.data.repository
 import com.branchphotovault.data.local.BranchDao
 import com.branchphotovault.data.local.BranchEntity
 import com.branchphotovault.data.local.PhotoDao
+import com.branchphotovault.data.model.KeeperBranchIdentity
 import com.branchphotovault.data.model.BranchListItem
 import com.branchphotovault.data.model.BranchSortOption
 import com.branchphotovault.data.remote.AppsScriptService
@@ -42,7 +43,8 @@ class BranchRepository(
     }
 
     fun observeBranch(account: String, branchCode: String): Flow<BranchEntity?> {
-        return branchDao.observeBranch(account = account, branchCode = branchCode)
+        val key = KeeperBranchIdentity.canonical(account,branchCode)
+        return branchDao.observeBranch(account = key.account, branchCode = key.branchCode)
     }
 
     suspend fun syncBranches(): Int = mutationMutex.withLock {
@@ -52,7 +54,7 @@ class BranchRepository(
             throw IllegalStateException(response.requireOkMessage())
         }
 
-        val entities = response.items.map { dto -> dto.toEntity(response.updatedAt ?: DateTimeUtils.nowFormatted()) }
+        val entities = KeeperBranchIdentity.mergeBranches(response.items.map { dto -> dto.toEntity(response.updatedAt ?: DateTimeUtils.nowFormatted()) })
         branchDao.replaceAll(entities)
         settingsRepository.setLastSyncAt(System.currentTimeMillis())
         entities.size
@@ -63,8 +65,9 @@ class BranchRepository(
         branchCode: String,
         shopName: String
     ): BranchEntity = mutationMutex.withLock {
-        val normalizedAccount = account.trim()
-        val normalizedBranchCode = branchCode.trim()
+        val key = KeeperBranchIdentity.canonical(account, branchCode)
+        val normalizedAccount = key.account
+        val normalizedBranchCode = key.branchCode
         val normalizedShopName = shopName.trim()
 
         val existing = branchDao.findIdentity(
@@ -85,6 +88,7 @@ class BranchRepository(
         if (!response.ok) {
             if (response.error == "DUPLICATE_BRANCH") {
                 val duplicate = response.item?.toEntity(response.updatedAt)
+                    ?.let { KeeperBranchIdentity.mergeBranches(listOf(it)).single() }
                     ?: throw IllegalStateException(response.requireOkMessage())
                 require(duplicate.account.equals(normalizedAccount, ignoreCase = true) &&
                     duplicate.branchCode.equals(normalizedBranchCode, ignoreCase = true))
@@ -95,7 +99,7 @@ class BranchRepository(
         }
 
         val updatedAt = response.updatedAt ?: DateTimeUtils.nowFormatted()
-        val entity = response.item?.toEntity(updatedAt) ?: BranchEntity(
+        val entity = response.item?.toEntity(updatedAt)?.let { KeeperBranchIdentity.mergeBranches(listOf(it)).single() } ?: BranchEntity(
             account = normalizedAccount,
             branchCode = normalizedBranchCode,
             shopName = normalizedShopName,
@@ -108,7 +112,8 @@ class BranchRepository(
     }
 
     suspend fun renameBranch(account: String, branchCode: String, shopName: String): BranchEntity = mutationMutex.withLock {
-        val existing = requireNotNull(branchDao.getBranch(account, branchCode)) { "Branch not found." }
+        val key = KeeperBranchIdentity.canonical(account,branchCode)
+        val existing = requireNotNull(branchDao.getBranch(key.account, key.branchCode)) { "Branch not found." }
         val name = shopName.trim()
         require(name.isNotEmpty() && !name.startsWith("=")) { "Invalid shop name." }
         if (existing.shopName == name) return@withLock existing

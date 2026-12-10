@@ -1,5 +1,8 @@
 package com.branchphotovault.data.model
 
+import com.branchphotovault.data.local.BranchEntity
+import com.branchphotovault.data.local.PhotoEntity
+
 /**
  * Shared Keeper/CVS identity policy, derived from the CVS master sheet.
  * Deliberately do not guess aliases for other accounts or truncate branch codes.
@@ -28,6 +31,28 @@ object KeeperBranchIdentity {
         val key = canonical(account, branchCode)
         return listOf(key.branchCode, shopName.trim()).filter { it.isNotBlank() }.joinToString(" ")
     }
+
+    fun normalizePhoto(photo: PhotoEntity, latestName: String = photo.shopName): PhotoEntity {
+        val key = canonical(photo.account, photo.branchCode)
+        val generated = photo.tag == null || photo.tag == listOf(photo.branchCode, photo.shopName.trim())
+            .filter { it.isNotBlank() }.joinToString(" ") || photo.tag == photoTag(photo.account, photo.branchCode, photo.shopName)
+        return photo.copy(account = key.account, branchCode = key.branchCode, shopName = latestName,
+            tag = if (generated) photoTag(key.account, key.branchCode, latestName) else photo.tag)
+    }
+
+    // Never silently merge unexpected name conflicts; a failed migration rolls back.
+    fun mergeBranches(branches: List<BranchEntity>): List<BranchEntity> =
+        branches.groupBy { canonical(it.account,it.branchCode) }.map { (key, group) ->
+            val knownCj730 = group.size > 1 && key == CanonicalBranchKey("CJ MORE","730") &&
+                group.all { it.shopName.trim() in setOf("ท่าอิฐ","CJ ท่าอิฐ") }
+            require(group.map { it.shopName.trim() }.distinct().size == 1 || knownCj730) {
+                "Conflicting branch identity: ${key.account} ${key.branchCode}"
+            }
+            val preferred = group.firstOrNull { it.account == key.account && it.branchCode == key.branchCode }
+                ?: group.first()
+            preferred.copy(account = key.account, branchCode = key.branchCode,
+                shopName = if (knownCj730) "ท่าอิฐ" else preferred.shopName)
+        }
 
     data class Change(val original: CanonicalBranchKey, val target: CanonicalBranchKey)
     data class Plan(

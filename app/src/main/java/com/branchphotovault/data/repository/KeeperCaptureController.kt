@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.branchphotovault.data.local.AppDatabase
 import com.branchphotovault.data.local.BranchEntity
+import com.branchphotovault.data.model.KeeperBranchIdentity
 import com.phantom.camera.core.*
 import org.json.JSONObject
 import java.io.File
@@ -30,18 +31,23 @@ class KeeperCaptureController(
     private suspend fun process(job: CaptureJob) {
         if (jobs.get(job.sequence) == null) return
         val json = JSONObject(job.payload)
-        val account = json.getString("account")
-        val branchCode = json.getString("branch")
+        val originalAccount = json.getString("account")
+        val originalCode = json.getString("branch")
+        val key = KeeperBranchIdentity.canonical(originalAccount,originalCode)
+        val account = key.account
+        val branchCode = key.branchCode
         val shop = repo.getBranch(account, branchCode)?.shopName
             ?: if (json.isNull("shop")) branchCode else json.getString("shop")
         val branch = BranchEntity(account, branchCode, shop, null, null, null)
         val note = if (json.isNull("note")) null else json.getString("note")
         repo.saveCapturedPhoto(branch, job.sourcePath, note, false,
-            jobId = json.getString("id"), capturedAt = job.capturedAt) { entity ->
+            jobId = json.getString("id"), capturedAt = job.capturedAt,
+            sourceAccount = originalAccount, sourceBranchCode = originalCode) { entity ->
             db.withTransaction {
                 check(jobs.get(job.sequence) != null)
+                db.branchDao().insertForTransfer(branch)
                 val latest = db.branchDao().getBranch(account, branchCode)?.shopName
-                check(db.photoDao().insertForTransfer(entity.copy(shopName = latest ?: entity.shopName)) != -1L) { "Duplicate photo ID" }
+                check(db.photoDao().insertForTransfer(KeeperBranchIdentity.normalizePhoto(entity, latest ?: entity.shopName)) != -1L) { "Duplicate photo ID" }
                 jobs.remove(job.sequence)
             }
         }

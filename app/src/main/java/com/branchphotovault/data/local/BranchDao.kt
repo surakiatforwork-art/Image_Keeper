@@ -49,7 +49,11 @@ abstract class BranchDao {
     @Query("SELECT * FROM branches WHERE EXISTS (SELECT 1 FROM photos WHERE photos.account = branches.account AND photos.branchCode = branches.branchCode)")
     abstract suspend fun branchesWithPhotos(): List<BranchEntity>
 
-    @Query("""UPDATE photos SET shopName = (SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode)
+    @Query("""UPDATE photos SET
+        tag = CASE WHEN tag IS NULL OR tag = TRIM(branchCode || ' ' || shopName)
+          THEN TRIM(branchCode || ' ' || (SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode))
+          ELSE tag END,
+        shopName = (SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode)
         WHERE EXISTS (SELECT 1 FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode AND b.shopName != photos.shopName)""")
     abstract suspend fun refreshPhotoNames()
 

@@ -1,6 +1,7 @@
 package com.branchphotovault.navigation
 
 import android.content.Context
+import com.branchphotovault.data.model.KeeperBranchIdentity
 
 /**
  * Restores the last explicitly opened branch if Android kills the app while
@@ -22,7 +23,8 @@ class BranchWorkSession(context: Context) {
     fun lastBranch(): Pair<String, String>? {
         val account = preferences.getString("account", null)?.takeIf { it.isNotBlank() } ?: return null
         val branchCode = preferences.getString("branch_code", null)?.takeIf { it.isNotBlank() } ?: return null
-        return account to branchCode
+        val key = KeeperBranchIdentity.canonical(account,branchCode)
+        return key.account to key.branchCode
     }
 
     /** Explicitly returning to the branch list ends the active work session. */

@@ -56,18 +56,18 @@ class BackupRestoreRoundTripTest {
             assertEquals(8,exporter.export(uri,TransferFilter()))
             val before=archive.readBytes()
             val partial=importer.import(uri,TransferFilter(shop="CJ" to "730"))
-            assertEquals(4,partial.imported);assertEquals(4,partial.filtered)
+            assertEquals(8,partial.imported);assertEquals(0,partial.filtered)
             val first=importer.import(uri,TransferFilter())
-            assertEquals(4,first.imported);assertEquals(4,first.skipped);assertEquals(0,first.conflicts)
+            assertEquals(0,first.imported);assertEquals(8,first.skipped);assertEquals(0,first.conflicts)
             val restored=target.photoDao().getAllForTransfer()
             assertEquals(8,restored.size)
             restored.forEach { p ->
                 val orig=records.first{it.id==p.id}
-                assertEquals(orig,p.copy(localMainPath=orig.localMainPath,localThumbPath=orig.localThumbPath))
+                assertEquals(orig.copy(account="CJ MORE"),p.copy(localMainPath=orig.localMainPath,localThumbPath=orig.localThumbPath))
                 assertArrayEquals(main.readBytes(),File(p.localMainPath).readBytes())
                 assertArrayEquals(thumb.readBytes(),File(p.localThumbPath).readBytes())
             }
-            assertEquals(2,target.branchDao().getAllForTransfer().size)
+            assertEquals(1,target.branchDao().getAllForTransfer().size)
             val again=importer.import(uri,TransferFilter())
             assertEquals(0,again.imported);assertEquals(8,again.skipped);assertEquals(0,again.conflicts)
             val changed=restored.first().copy(tag="keep-local-tag")

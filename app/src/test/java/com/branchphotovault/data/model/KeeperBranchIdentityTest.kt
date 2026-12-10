@@ -37,6 +37,19 @@ class KeeperBranchIdentityTest {
         assertEquals(2, plan.collisions.size)
     }
 
+    @Test fun unexpectedCollisionFailsBeforeAnyDatabaseWrite() {
+        fun branch(account: String, code: String, name: String) =
+            com.branchphotovault.data.local.BranchEntity(account,code,name,null,null,null)
+        val error = runCatching {
+            KeeperBranchIdentity.mergeBranches(listOf(
+                branch("7-ELEVEN","56","One"),branch("7-ELEVEN","00056","Other")))
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        val known = KeeperBranchIdentity.mergeBranches(listOf(
+            branch("CJ","730","CJ ท่าอิฐ"),branch("CJ MORE","730","ท่าอิฐ")))
+        assertEquals(listOf(branch("CJ MORE","730","ท่าอิฐ")),known)
+    }
+
     @Test fun generatedTagsUseLatestShopNameAndCanonicalCode() {
         assertEquals("00056 นนทบุรี 3", KeeperBranchIdentity.photoTag("7-ELEVEN", "56", "นนทบุรี 3"))
         assertEquals("730 ท่าอิฐ", KeeperBranchIdentity.photoTag("CJ", "730", "ท่าอิฐ"))

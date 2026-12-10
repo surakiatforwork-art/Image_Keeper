@@ -9,6 +9,7 @@ import com.branchphotovault.data.local.BranchDao
 import com.branchphotovault.data.local.BranchEntity
 import com.branchphotovault.data.local.PhotoDao
 import com.branchphotovault.data.local.PhotoEntity
+import com.branchphotovault.data.model.KeeperBranchIdentity
 import com.branchphotovault.data.model.ImageAspectRatioOption
 import com.branchphotovault.data.model.ExportSummary
 import com.branchphotovault.util.AppConfig
@@ -110,7 +111,7 @@ class PhotoRepository(
         val imageLongEdge = settingsRepository.getImageLongEdge()
         val aspectRatioOption = ImageAspectRatioOption.fromKey(settingsRepository.getImageAspectRatioKey())
         savePhoto(
-            branch = branch,
+            inputBranch = branch,
             note = note
         ) { mainFile, thumbFile ->
             imageProcessor.processUri(
@@ -130,18 +131,22 @@ class PhotoRepository(
         mirrorHorizontally: Boolean,
         jobId: String? = null,
         capturedAt: Long = System.currentTimeMillis(),
+        sourceAccount: String = branch.account,
+        sourceBranchCode: String = branch.branchCode,
         commit: (suspend (PhotoEntity) -> Unit)? = null
     ): PhotoEntity = withContext(Dispatchers.IO + NonCancellable) {
         // Once accepted, finishing this capture must not depend on the branch screen.
         // Phase 2 adds a durable job queue for process death; this is only in-process safety.
         photoMutex.withLock {
             val sourceFile = File(tempFilePath)
-            require(fileStorageManager.isCaptureSource(sourceFile, branch.account, branch.branchCode)) {
+            require(KeeperBranchIdentity.canonical(sourceAccount,sourceBranchCode) ==
+                KeeperBranchIdentity.canonical(branch.account,branch.branchCode) &&
+                fileStorageManager.isCaptureSource(sourceFile, sourceAccount, sourceBranchCode)) {
                 "Invalid capture source"
             }
             com.phantom.camera.core.DurablePhotoFile.sync(sourceFile)
             val photo = savePhoto(
-                branch = branch,
+                inputBranch = branch,
                 note = note,
                 photoId = jobId ?: UUID.randomUUID().toString(),
                 createdAt = capturedAt,
@@ -286,13 +291,16 @@ class PhotoRepository(
     }
 
     private suspend fun savePhoto(
-        branch: BranchEntity,
+        inputBranch: BranchEntity,
         note: String?,
         photoId: String = UUID.randomUUID().toString(),
         createdAt: Long = System.currentTimeMillis(),
         commit: (suspend (PhotoEntity) -> Unit)? = null,
         processor: suspend (mainFile: File, thumbFile: File) -> Unit
     ): PhotoEntity {
+        val key = KeeperBranchIdentity.canonical(inputBranch.account,inputBranch.branchCode)
+        val branch = branchDao.getBranch(key.account,key.branchCode)
+            ?: inputBranch.copy(account=key.account,branchCode=key.branchCode)
         require(UUID.fromString(photoId).toString() == photoId)
         check(photoDao.getPhotoById(photoId) == null) { "Photo already exists" }
         val monthKey = DateTimeUtils.monthKey(createdAt)
@@ -331,7 +339,7 @@ class PhotoRepository(
                 createdAt = createdAt,
                 monthKey = monthKey,
                 note = note?.trim().takeUnless { it.isNullOrBlank() },
-                tag = null
+                tag = KeeperBranchIdentity.photoTag(branch.account, branch.branchCode, branch.shopName)
             )
             withContext(NonCancellable) {
                 if (commit == null) photoDao.insertWithCurrentName(photo) else commit(photo)

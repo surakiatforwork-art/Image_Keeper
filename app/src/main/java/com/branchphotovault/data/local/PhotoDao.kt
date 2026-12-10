@@ -21,7 +21,12 @@ interface PhotoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(photo: PhotoEntity)
 
-    @Query("""UPDATE photos SET shopName = COALESCE((SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode), shopName) WHERE id = :photoId""")
+    @Query("""UPDATE photos SET
+        tag = CASE WHEN tag IS NULL OR tag = TRIM(branchCode || ' ' || shopName)
+          THEN TRIM(branchCode || ' ' || COALESCE((SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode), shopName))
+          ELSE tag END,
+        shopName = COALESCE((SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode), shopName)
+        WHERE id = :photoId""")
     suspend fun refreshName(photoId: String)
 
     @Transaction
