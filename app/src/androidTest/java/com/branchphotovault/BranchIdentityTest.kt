@@ -27,12 +27,12 @@ class BranchIdentityTest {
             var addCalls = 0
             val server = object : AppsScriptService {
                 override suspend fun health(url:String,action:String) = HealthResponse(true,action)
-                override suspend fun branches(url:String,action:String) = BranchesResponse(true,action,items=listOf(BranchDto(a.account,a.branchCode,"Sheet name",2),BranchDto(b.account,b.branchCode,b.shopName,3)))
-                override suspend fun addBranch(url:String,action:String,account:String,branchCode:String,shopName:String): MutationResponse {
+                override suspend fun branches(url:String,action:String,identityVersion:Int) = BranchesResponse(true,action,items=listOf(BranchDto(a.account,a.branchCode,"Sheet name",2),BranchDto(b.account,b.branchCode,b.shopName,3)))
+                override suspend fun addBranch(url:String,action:String,account:String,branchCode:String,shopName:String,identityVersion:Int): MutationResponse {
                     addCalls++
                     return MutationResponse(false,error="DUPLICATE_BRANCH",item=BranchDto(account,branchCode,"Server existing",5))
                 }
-                override suspend fun renameBranch(url:String,action:String,account:String,branchCode:String,shopName:String): MutationResponse =
+                override suspend fun renameBranch(url:String,action:String,account:String,branchCode:String,shopName:String,identityVersion:Int): MutationResponse =
                     MutationResponse(true,item=BranchDto(account,branchCode,shopName,2))
             }
             val repo=BranchRepository(db.branchDao(),db.photoDao(),server,SettingsRepository(ctx))

@@ -29,4 +29,13 @@
 
 ## ข้อมูลตัวอย่าง
 
-มีข้อมูลตัวอย่างให้ 5 แถว เพื่อใช้ทดสอบการ sync ครั้งแรก คุณสามารถลบทิ้งแล้วแทนด้วยข้อมูลจริงได้
+มีข้อมูลตัวอย่างให้ 7 แถว เพื่อใช้ทดสอบการ sync ครั้งแรก คุณสามารถลบทิ้งแล้วแทนด้วยข้อมูลจริงได้
+
+## Identity protocol v2 (Keeper ecosystem)
+
+- Keep the existing three headers. Set the branchCode column to Plain text before importing or entering data. Disable automatic conversion of text to numbers when importing CSV, otherwise leading zeroes may disappear.
+- For 7-ELEVEN, real numeric branch codes are five digits (e.g. 00056, 00497). Preserve existing all-zero test codes and nonnumeric/long codes; do not truncate. Other accounts retain their existing branch-code format.
+- Use CJ MORE rather than CJ. Account + branchCode is the identity. Do not merge other aliases automatically.
+- API health reports identityVersion: 2. GET branches without identityVersion remains a raw legacy view until Phase 4 changes the sheet; GET branches with identityVersion=2 returns canonical identities and rawCount, with confirmed duplicate aliases consolidated in the response only. No sheet rows are modified by GET.
+- addBranch rejects duplicate canonical identities and writes new codes as text. renameBranch changes only shopName; rejects ambiguous rows until Phase 4 resolves them. Legacy mutation responses return existing raw keys where possible; v2 responses return canonical keys.
+- Deployment does not migrate existing rows. Back up device data and sheet and coordinate old-client upgrade before Phase 4; old app versions must not sync canonicalized existing rows after the sheet migration because their local photo keys are not migrated.

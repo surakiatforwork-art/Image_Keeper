@@ -23,7 +23,7 @@ function doGet(e) {
       case CONFIG.ACTIONS.health:
         return jsonOutput_(buildHealthResponse_());
       case CONFIG.ACTIONS.branches:
-        return jsonOutput_(buildBranchesResponse_());
+        return jsonOutput_(buildBranchesResponse_(wantsCanonical_(e && e.parameter)));
       default:
         return jsonOutput_(errorResponse_(action, 'Unsupported GET action.'));
     }
@@ -63,11 +63,12 @@ function buildHealthResponse_() {
     sheet: sheet.getName(),
     updatedAt: formatDateTime_(getSpreadsheetLastUpdated_(spreadsheet)),
     timestamp: formatDateTime_(new Date()),
+    identityVersion: 2,
     message: 'Branch Photo Vault Apps Script is healthy.'
   };
 }
 
-function buildBranchesResponse_() {
+function buildBranchesResponse_(canonical) {
   var sheet = getSheet_();
   var spreadsheet = sheet.getParent();
   var headerMap = getHeaderMap_(sheet);
@@ -89,9 +90,14 @@ function buildBranchesResponse_() {
     }
   }
 
+  var rawCount = items.length;
+  // Unversioned clients must keep their original local photo keys until upgraded.
+  if (canonical) items = canonicalSnapshot_(items);
   return {
     ok: true,
     action: CONFIG.ACTIONS.branches,
+    identityVersion: canonical ? 2 : 1,
+    rawCount: rawCount,
     spreadsheetName: spreadsheet.getName(),
     sheet: sheet.getName(),
     updatedAt: formatDateTime_(getSpreadsheetLastUpdated_(spreadsheet)),
@@ -101,11 +107,11 @@ function buildBranchesResponse_() {
 }
 
 function handleAddBranch_(request) {
-  var sheet = getSheet_();
-  var spreadsheet = sheet.getParent();
-  var headerMap = getHeaderMap_(sheet);
-  var account = normalizeText_(request.account, true);
-  var branchCode = normalizeText_(request.branchCode, true);
+  var rawAccount = normalizeText_(request.account, true);
+  var rawCode = normalizeText_(request.branchCode, true);
+  var key = canonicalIdentity_(rawAccount, rawCode);
+  var account = key.account;
+  var branchCode = key.branchCode;
   var shopName = normalizeText_(request.shopName, false);
   var lock = LockService.getScriptLock();
 
@@ -118,17 +124,28 @@ function handleAddBranch_(request) {
   if (!shopName) {
     throw new Error('shopName is required.');
   }
+  if ([account, branchCode, shopName].some(function(v) { return v.charAt(0) === '='; })) {
+    throw new Error('Formula values are not allowed.');
+  }
 
   lock.waitLock(30000);
   try {
-    var existing = findBranchRow_(sheet, headerMap, account, branchCode);
-    if (existing) {
+    var sheet = getSheet_();
+    var spreadsheet = sheet.getParent();
+    var headerMap = getHeaderMap_(sheet);
+    var matches = findBranchRows_(sheet, headerMap, account, branchCode);
+    if (matches.length) {
+      var existing = resolveBranchGroup_(matches);
+      var legacy = matches.find(function(item) {
+        return normalizeText_(item.account,true) === rawAccount &&
+          normalizeText_(item.branchCode,true) === rawCode;
+      }) || existing.raw;
       return {
         ok: false,
         action: CONFIG.ACTIONS.addBranch,
         message: 'Branch already exists.',
         error: 'DUPLICATE_BRANCH',
-        item: existing.item,
+        item: wantsCanonical_(request) ? existing.canonical : legacy,
         updatedAt: formatDateTime_(new Date())
       };
     }
@@ -139,8 +156,12 @@ function handleAddBranch_(request) {
       shopName: shopName
     });
 
-    sheet.appendRow(rowData);
-    var rowNumber = sheet.getLastRow();
+    var rowNumber = sheet.getLastRow() + 1;
+    if (rowNumber > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(),1);
+    // Format the code before writing, so Sheets cannot discard leading zeroes.
+    sheet.getRange(rowNumber, headerMap[CONFIG.HEADERS.branchCode]).setNumberFormat('@');
+    sheet.getRange(rowNumber, 1, 1, rowData.length).setValues([rowData]);
+    SpreadsheetApp.flush();
     var item = {
       account: account,
       branchCode: branchCode,
@@ -174,11 +195,15 @@ function handleRenameBranch_(request) {
   try {
     var sheet = getSheet_();
     var headerMap = getHeaderMap_(sheet);
-    var target = findBranchRow_(sheet, headerMap, account, branchCode);
-    if (!target) return {ok:false, action:CONFIG.ACTIONS.renameBranch, error:'BRANCH_NOT_FOUND'};
+    var matches = findBranchRows_(sheet, headerMap, account, branchCode);
+    if (!matches.length) return {ok:false, action:CONFIG.ACTIONS.renameBranch, error:'BRANCH_NOT_FOUND'};
+    if (matches.length !== 1) return {ok:false, action:CONFIG.ACTIONS.renameBranch,
+      error:'BRANCH_IDENTITY_CONFLICT', message:'Resolve duplicate sheet rows before renaming.'};
+    var target = matches[0];
     // Only the name cell is mutable; never update account or branch code.
     sheet.getRange(target.rowNumber, headerMap[CONFIG.HEADERS.shopName]).setValue(shopName);
-    var item = target.item;
+    SpreadsheetApp.flush();
+    var item = wantsCanonical_(request) ? canonicalItem_(target) : target;
     item.shopName = shopName;
     return {ok:true, action:CONFIG.ACTIONS.renameBranch, item:item,
       updatedAt:formatDateTime_(new Date())};
@@ -187,34 +212,71 @@ function handleRenameBranch_(request) {
   }
 }
 
-function findBranchRow_(sheet, headerMap, account, branchCode) {
+function wantsCanonical_(request) {
+  return request && String(request.identityVersion) === '2';
+}
+
+function canonicalIdentity_(account, branchCode) {
+  var a = normalizeText_(account, false);
+  var code = normalizeText_(branchCode, false);
+  var upper = a.toUpperCase();
+  if (upper === 'CJ' || upper === 'CJ MORE') a = 'CJ MORE';
+  else if (upper === '7-ELEVEN') a = '7-ELEVEN';
+  if (a === '7-ELEVEN' && /^[0-9]{1,5}$/.test(code) && /[1-9]/.test(code)) {
+    code = ('00000' + code).slice(-5);
+  }
+  return {account:a, branchCode:code};
+}
+
+function canonicalItem_(item) {
+  var key = canonicalIdentity_(item.account,item.branchCode);
+  return {account:key.account,branchCode:key.branchCode,shopName:item.shopName,rowNumber:item.rowNumber};
+}
+
+function resolveBranchGroup_(items) {
+  var key = canonicalIdentity_(items[0].account,items[0].branchCode);
+  var names = items.map(function(item) { return item.shopName.trim(); });
+  var knownCj730 = items.length > 1 && key.account === 'CJ MORE' && key.branchCode === '730' &&
+    names.every(function(name) { return name === 'ท่าอิฐ' || name === 'CJ ท่าอิฐ'; });
+  if (!knownCj730 && names.some(function(name) { return name !== names[0]; })) {
+    throw new Error('BRANCH_IDENTITY_CONFLICT');
+  }
+  var preferred = items.find(function(item) {
+    return item.account === key.account && item.branchCode === key.branchCode;
+  }) || items[0];
+  var canonical = canonicalItem_(preferred);
+  if (knownCj730) canonical.shopName = 'ท่าอิฐ';
+  return {raw:preferred,canonical:canonical};
+}
+
+function canonicalSnapshot_(items) {
+  var groups = new Map();
+  items.forEach(function(item) {
+    var key = canonicalIdentity_(item.account,item.branchCode);
+    if (!key.account || !key.branchCode || !item.shopName) throw new Error('INVALID_BRANCH_ROW');
+    var id = JSON.stringify([key.account,key.branchCode]);
+    if (!groups.has(id)) groups.set(id,[]);
+    groups.get(id).push(item);
+  });
+  return Array.from(groups.values()).map(function(group) { return resolveBranchGroup_(group).canonical; });
+}
+
+function findBranchRows_(sheet, headerMap, account, branchCode) {
   var lastRow = sheet.getLastRow();
   var lastColumn = sheet.getLastColumn();
-  if (lastRow < 2 || lastColumn === 0) {
-    return null;
-  }
-
+  if (lastRow < 2 || lastColumn === 0) return [];
+  var key = canonicalIdentity_(account,branchCode);
   var values = sheet.getRange(2, 1, lastRow - 1, lastColumn).getValues();
-
+  var matches = [];
   for (var i = 0; i < values.length; i++) {
     var row = values[i];
-    if (isRowEmpty_(row)) {
-      continue;
-    }
-
-    var item = mapRowToBranchItem_(row, i + 2, headerMap);
-    if (
-      normalizeText_(item.account, true) === account &&
-      normalizeText_(item.branchCode, true) === branchCode
-    ) {
-      return {
-        rowNumber: i + 2,
-        item: item
-      };
-    }
+    if (isRowEmpty_(row)) continue;
+    var item = mapRowToBranchItem_(row,i+2,headerMap);
+    var candidate = canonicalIdentity_(item.account,item.branchCode);
+    if (candidate.account.toUpperCase() === key.account.toUpperCase() &&
+        candidate.branchCode.toUpperCase() === key.branchCode.toUpperCase()) matches.push(item);
   }
-
-  return null;
+  return matches;
 }
 
 function getSheet_() {

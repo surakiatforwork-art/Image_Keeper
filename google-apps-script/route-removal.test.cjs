@@ -21,12 +21,16 @@ console.log('PASS: 3-column, legacy 4-column, reordered headers, required header
 for (const headers of [['account','branchCode','shopName'],['account','branchCode','shopName','route'],['shopName','route','branchCode','account']]) {
   const rows=[headers,headers.map(h=>({account:'LAWSON',branchCode:'P3638',shopName:'Existing',route:7})[h])];
   let locked=false;
+  const formatted=new Set();
   const sheet={getLastRow:()=>rows.length,getLastColumn:()=>headers.length,
     getRange:(r,col,n,w)=>({getValues:()=>rows.slice(r-1,r-1+n).map(x=>x.slice(col-1,col-1+w)),
-      setValue:v=>{assert.equal(locked,true);rows[r-1][col-1]=v;}}),
-    appendRow:r=>{assert.equal(locked,true);rows.push(r);},
+      setValue:v=>{assert.equal(locked,true);rows[r-1][col-1]=v;},
+      setNumberFormat:f=>{assert.equal(locked,true);assert.equal(f,'@');formatted.add(r+':'+col);},
+      setValues:v=>{assert.equal(locked,true);assert.ok(formatted.has(r+':'+(headers.indexOf('branchCode')+1)));rows[r-1]=v[0];}}),
+    getMaxRows:()=>100, insertRowsAfter:()=>{throw Error('unexpected expansion');},
     getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock'}),getName:()=> 'GBKK4_List'};
   c.getSheet_=()=>sheet;
+  c.SpreadsheetApp={flush:()=>assert.equal(locked,true)};
   c.formatDateTime_=()=> '2026-12-10T00:00:00Z';
   c.LockService={getScriptLock:()=>({waitLock:()=>{assert.equal(locked,false);locked=true;},releaseLock:()=>{locked=false;}})};
   c.jsonOutput_=p=>p;

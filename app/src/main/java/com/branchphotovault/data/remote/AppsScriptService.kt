@@ -19,7 +19,8 @@ interface AppsScriptService {
     @GET
     suspend fun branches(
         @Url url: String,
-        @Query("action") action: String = AppConfig.ACTION_BRANCHES
+        @Query("action") action: String = AppConfig.ACTION_BRANCHES,
+        @Query("identityVersion") identityVersion: Int = 2
     ): BranchesResponse
 
     @FormUrlEncoded
@@ -29,7 +30,8 @@ interface AppsScriptService {
         @Field("action") action: String = AppConfig.ACTION_ADD_BRANCH,
         @Field("account") account: String,
         @Field("branchCode") branchCode: String,
-        @Field("shopName") shopName: String
+        @Field("shopName") shopName: String,
+        @Field("identityVersion") identityVersion: Int = 2
     ): MutationResponse
 
     @FormUrlEncoded
@@ -39,7 +41,8 @@ interface AppsScriptService {
         @Field("action") action: String = "renameBranch",
         @Field("account") account: String,
         @Field("branchCode") branchCode: String,
-        @Field("shopName") shopName: String
+        @Field("shopName") shopName: String,
+        @Field("identityVersion") identityVersion: Int = 2
     ): MutationResponse
 
 }
