@@ -36,7 +36,8 @@ class EcosystemMigrationTest {
             old.execSQL("CREATE TABLE capture_jobs (sequence INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, sourcePath TEXT NOT NULL, payload TEXT NOT NULL, capturedAt INTEGER NOT NULL, failures INTEGER NOT NULL)")
             old.execSQL("CREATE UNIQUE INDEX index_capture_jobs_sourcePath ON capture_jobs (sourcePath)")
             val branches = listOf(Triple("7-ELEVEN","56","Old"),Triple("CJ","730","CJ ท่าอิฐ"),
-                Triple("CJ MORE","730","ท่าอิฐ"),Triple("TOPS","56","Other"),Triple("7-ELEVEN","0","test"))
+                Triple("CJ MORE","730","ท่าอิฐ"),Triple("TOPS","56","Other"),Triple("7-ELEVEN","0","test"), Triple("LOTUS GO FRESH","228","Lotus"),
+                Triple("BIGCMINI","21226","Mini"), Triple("TOPS DAILY","56","Different"))
             branches.forEachIndexed { i,(a,b,n) ->
                 old.execSQL("INSERT INTO branches VALUES(?,?,?,?,?,?)", arrayOf(a,b,n,7,i+2,"old"))
                 old.execSQL("INSERT INTO photos VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -45,11 +46,11 @@ class EcosystemMigrationTest {
             old.execSQL("INSERT INTO capture_jobs VALUES(1,?,?,1234,0)",arrayOf(main.absolutePath,payload))
             old.version = 2
         }
-        val db = Room.databaseBuilder(ctx,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_2_3).build()
+        val db = Room.databaseBuilder(ctx,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_2_3,AppDatabase.MIGRATION_3_4).build()
         try {
             val rows = db.photoDao().getAllForTransfer()
-            assertEquals(5,rows.size)
-            assertEquals((0..4).map { "id-$it" },rows.map { it.id })
+            assertEquals(8,rows.size)
+            assertEquals((0..7).map { "id-$it" },rows.map { it.id })
             assertTrue(rows.all { it.localMainPath == main.absolutePath && it.localThumbPath == thumb.absolutePath })
             assertArrayEquals(byteArrayOf(1,2,3),main.readBytes())
             assertArrayEquals(byteArrayOf(4,5,6),thumb.readBytes())
@@ -61,7 +62,12 @@ class EcosystemMigrationTest {
             assertEquals("730 ท่าอิฐ",rows[2].tag)
             assertEquals("56",rows[3].branchCode)
             assertEquals("0",rows[4].branchCode)
-            assertEquals(4,db.branchDao().getAllForTransfer().size)
+            assertEquals("LOTUS'S GO FRESH",rows[5].account)
+            assertEquals("228",rows[5].branchCode)
+            assertEquals("MINI BIG C",rows[6].account)
+            assertEquals("21226",rows[6].branchCode)
+            assertEquals("TOPS DAILY",rows[7].account)
+            assertEquals(7,db.branchDao().getAllForTransfer().size)
             assertEquals(2,db.photoDao().getPhotosForBranch("CJ MORE","730").size)
             assertEquals(payload,db.captureJobs().all().single().payload)
             val branch = requireNotNull(db.branchDao().getBranch("7-ELEVEN","00056"))

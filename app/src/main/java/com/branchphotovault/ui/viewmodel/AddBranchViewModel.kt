@@ -105,12 +105,13 @@ class AddBranchViewModel(
     companion object {
         val ACCOUNTS = listOf(
             "7-ELEVEN",
-            "BIGCMINI",
+            "MINI BIG C",
             "CJ MORE",
             "JIFFY",
             "LAWSON",
             "LOTUS'S GO FRESH",
-            "TOPS DAILY"
+            "TOPS DAILY",
+            "TOPS"
         )
 
         fun provideFactory(branchRepository: BranchRepository): ViewModelProvider.Factory {

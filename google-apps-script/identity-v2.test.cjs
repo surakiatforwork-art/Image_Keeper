@@ -13,6 +13,9 @@ assert.deepEqual(key(' cj ','730'),{account:'CJ MORE',branchCode:'730'});
 assert.deepEqual(key('CJ','0730'),{account:'CJ MORE',branchCode:'0730'});
 assert.deepEqual(key('TOPS','56'),{account:'TOPS',branchCode:'56'});
 assert.deepEqual(key('LAWSON','P0439'),{account:'LAWSON',branchCode:'P0439'});
+assert.deepEqual(key('LOTUS GO FRESH','228'),{account:"LOTUS'S GO FRESH",branchCode:'228'});
+assert.deepEqual(key('BIGCMINI','21226'),{account:'MINI BIG C',branchCode:'21226'});
+assert.notDeepEqual(key('TOPS','56'),key('TOPS DAILY','56'));
 console.log('PASS: Kotlin identity parity, sentinel and other-account preservation');
 
 function fixture(headers) {
@@ -46,7 +49,7 @@ for(const headers of [['account','branchCode','shopName'],['shopName','route','b
   const {rows,cells,formats,get,post}=fixture(headers);
   const before=JSON.stringify(rows);
   const health=plain(c.doGet({parameter:{action:'health'}}));
-  assert.equal(health.identityVersion,2);
+  assert.equal(health.identityVersion,2);assert.equal(health.accountPolicyVersion,2);
   const old=get(undefined), modern=get(2);
   assert.equal(old.count,5);assert.equal(old.identityVersion,1);
   assert.equal(old.items[0].branchCode,'56');
@@ -80,6 +83,12 @@ for(const headers of [['account','branchCode','shopName'],['shopName','route','b
   assert.equal(post('addBranch','CJ','731','New CJ').item.account,'CJ MORE');
   assert.equal(post('addBranch','TOPS','497','Different account',2).item.branchCode,'497');
   assert.equal(post('renameBranch','OTHER','56','Missing',2).error,'BRANCH_NOT_FOUND');
+  assert.equal(post('addBranch','LOTUS GO FRESH','228','Lotus',2).item.account,"LOTUS'S GO FRESH");
+  assert.equal(post('addBranch',"LOTUS'S GO FRESH",'228','Duplicate',2).error,'DUPLICATE_BRANCH');
+  assert.equal(post('renameBranch','LOTUS GO FRESH','228','Renamed Lotus',2).ok,true);
+  assert.equal(post('addBranch','BIGCMINI','21226','Mini',2).item.account,'MINI BIG C');
+  assert.equal(post('addBranch','MINI BIG C','21226','Duplicate',2).error,'DUPLICATE_BRANCH');
+  assert.equal(post('addBranch','TOPS DAILY','497','Distinct TOPS',2).ok,true);
   const snapshot=JSON.stringify(rows);
   assert.equal(post('addBranch','7-ELEVEN','100','=1+1',2).ok,false);
   assert.equal(post('addBranch','7-ELEVEN','=1+1','Name',2).ok,false);

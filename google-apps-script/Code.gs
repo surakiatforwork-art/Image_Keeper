@@ -64,6 +64,7 @@ function buildHealthResponse_() {
     updatedAt: formatDateTime_(getSpreadsheetLastUpdated_(spreadsheet)),
     timestamp: formatDateTime_(new Date()),
     identityVersion: 2,
+    accountPolicyVersion: 2,
     message: 'Branch Photo Vault Apps Script is healthy.'
   };
 }
@@ -97,6 +98,7 @@ function buildBranchesResponse_(canonical) {
     ok: true,
     action: CONFIG.ACTIONS.branches,
     identityVersion: canonical ? 2 : 1,
+    accountPolicyVersion: 2,
     rawCount: rawCount,
     spreadsheetName: spreadsheet.getName(),
     sheet: sheet.getName(),
@@ -221,6 +223,8 @@ function canonicalIdentity_(account, branchCode) {
   var code = normalizeText_(branchCode, false);
   var upper = a.toUpperCase();
   if (upper === 'CJ' || upper === 'CJ MORE') a = 'CJ MORE';
+  else if (upper === 'LOTUS GO FRESH' || upper === "LOTUS'S GO FRESH") a = "LOTUS'S GO FRESH";
+  else if (upper === 'BIGCMINI' || upper === 'MINI BIG C') a = 'MINI BIG C';
   else if (upper === '7-ELEVEN') a = '7-ELEVEN';
   if (a === '7-ELEVEN' && /^[0-9]{1,5}$/.test(code) && /[1-9]/.test(code)) {
     code = ('00000' + code).slice(-5);

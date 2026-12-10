@@ -16,6 +16,8 @@ object KeeperBranchIdentity {
         val code = branchCode.trim()
         val canonicalAccount = when {
             a.equals("CJ", ignoreCase = true) || a.equals("CJ MORE", ignoreCase = true) -> "CJ MORE"
+            a.equals("LOTUS GO FRESH", ignoreCase = true) || a.equals("LOTUS'S GO FRESH", ignoreCase = true) -> "LOTUS'S GO FRESH"
+            a.equals("BIGCMINI", ignoreCase = true) || a.equals("MINI BIG C", ignoreCase = true) -> "MINI BIG C"
             a.equals("7-ELEVEN", ignoreCase = true) -> "7-ELEVEN"
             else -> a
         }

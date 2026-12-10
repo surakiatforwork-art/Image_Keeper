@@ -24,6 +24,14 @@ class KeeperBranchIdentityTest {
         assertNotEquals(KeeperBranchIdentity.canonical("CJ", "730"), KeeperBranchIdentity.canonical("LAWSON", "730"))
     }
 
+    @Test fun allConfirmedAccountAliasesAndDistinctTops() {
+        assertEquals(CanonicalBranchKey("LOTUS'S GO FRESH","228"),KeeperBranchIdentity.canonical("LOTUS GO FRESH","228"))
+        assertEquals(CanonicalBranchKey("MINI BIG C","21226"),KeeperBranchIdentity.canonical("BIGCMINI","21226"))
+        assertEquals(CanonicalBranchKey("MINI BIG C","0056"),KeeperBranchIdentity.canonical("bigcmini","0056"))
+        assertEquals(CanonicalBranchKey("LOTUS'S GO FRESH","056"),KeeperBranchIdentity.canonical("lotus go fresh","056"))
+        assertNotEquals(KeeperBranchIdentity.canonical("TOPS","56"),KeeperBranchIdentity.canonical("TOPS DAILY","56"))
+    }
+
     @Test fun planDetectsCollisionsInsteadOfDiscardingRecords() {
         val cj = CanonicalBranchKey("CJ", "730")
         val cjMore = CanonicalBranchKey("CJ MORE", "730")
