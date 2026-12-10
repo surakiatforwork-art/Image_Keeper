@@ -1,13 +1,6 @@
 package com.branchphotovault.ui.screens
 
 import android.text.format.DateFormat
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,20 +18,14 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -63,7 +50,6 @@ import com.branchphotovault.ui.viewmodel.AddBranchViewModel
 import com.branchphotovault.ui.viewmodel.BranchListUiState
 import com.branchphotovault.ui.viewmodel.BranchListViewModel
 import java.util.Date
-import kotlinx.coroutines.delay
 
 /** Real implementation of the selected Ghost Gallery mockup, both light and dark. */
 @Composable
@@ -177,7 +163,7 @@ internal fun GalleryRibbonHeader(
                 Text("Branch Photo Vault", style=MaterialTheme.typography.bodySmall,
                     color=Color.White.copy(alpha=.85f))
             }
-            // Keep secondary actions together; the floating button is for search.
+            // Keep secondary actions together; search stays in the bottom dock.
             Box {
                 IconButton(onClick={overflowExpanded=true}) {
                     Icon(
@@ -253,24 +239,6 @@ private fun GalleryBackgroundWaves(dark: Boolean) {
         drawPath(front,Brush.horizontalGradient(if(dark)
             listOf(Color(0xFF282069),Color(0xFF1C1B48))
             else listOf(Color(0xFFE9E4FF),Color(0xFFE4E2FF))))
-    }
-}
-
-@Composable
-private fun GallerySearchButton(expanded: Boolean, onClick: () -> Unit) {
-    val shape=RoundedCornerShape(22.dp)
-    Box(
-        Modifier.size(61.dp).shadow(12.dp,shape).clip(shape)
-            .background(Brush.linearGradient(listOf(
-                Color(0xFFAB73FF),Color(0xFF744BEA),Color(0xFF5136CB))))
-            .clickable(role=Role.Button,onClick=onClick),
-        contentAlignment=Alignment.Center
-    ) {
-        Icon(
-            if (expanded) Icons.Rounded.Close else Icons.Rounded.Search,
-            contentDescription=if (expanded) "ปิดการค้นหา" else "ค้นหาร้าน",
-            tint=Color.White,modifier=Modifier.size(30.dp)
-        )
     }
 }
 
@@ -451,69 +419,26 @@ private fun CompactSearchHeader(count: Int, dark: Boolean) {
     }
 }
 
-/** A floating search button that reveals the search field toward the left. */
+/** Permanent bottom search field; IME insets are handled by BranchListScreen. */
 @Composable
 internal fun GallerySearchDock(
     value: String,
     onValueChange: (String) -> Unit,
     keyboardVisible: Boolean
 ) {
-    var expanded by rememberSaveable { mutableStateOf(value.isNotEmpty()) }
-    var focusOnOpen by remember { mutableStateOf(false) }
-    val requester=remember { FocusRequester() }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
-
-    fun submitSearch() {
-        focusOnOpen=false
-        keyboard?.hide()
-        focus.clearFocus()
-    }
-
-    fun closeSearch() {
-        submitSearch()
-        onValueChange("")
-        expanded=false
-    }
-
-    BackHandler(enabled=expanded && !keyboardVisible) { closeSearch() }
-    LaunchedEffect(expanded,focusOnOpen) {
-        if (expanded && focusOnOpen) {
-            // Let the field finish sliding into position before showing the IME.
-            delay(240)
-            requester.requestFocus()
-            keyboard?.show()
-            focusOnOpen=false
+    GlassSearchBar(
+        value=value,
+        onValueChange=onValueChange,
+        modifier=Modifier.fillMaxWidth()
+            .padding(start=14.dp,end=16.dp,top=if(keyboardVisible) 4.dp else 8.dp,
+                bottom=if(keyboardVisible) 4.dp else 12.dp),
+        onSearch={
+            keyboard?.hide()
+            focus.clearFocus()
         }
-    }
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(start=14.dp,end=16.dp,top=if(keyboardVisible) 4.dp else 8.dp,bottom=if(keyboardVisible) 4.dp else 12.dp),
-        verticalAlignment=Alignment.CenterVertically
-    ) {
-        Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible=expanded,
-                enter=expandHorizontally(tween(220),expandFrom=Alignment.End)+fadeIn(tween(180)),
-                exit=shrinkHorizontally(tween(180),shrinkTowards=Alignment.End)+fadeOut(tween(120))
-            ) {
-                GlassSearchBar(
-                    value=value,
-                    onValueChange=onValueChange,
-                    modifier=Modifier.fillMaxWidth().focusRequester(requester),
-                    onSearch={submitSearch()}
-                )
-            }
-        }
-        if (expanded) Spacer(Modifier.width(8.dp))
-        GallerySearchButton(expanded=expanded,onClick={
-            if(expanded) closeSearch()
-            else {
-                expanded=true
-                focusOnOpen=true
-            }
-        })
-    }
+    )
 }
 
 /** One-line 44dp filter controls in place of full-size 66dp cards. */

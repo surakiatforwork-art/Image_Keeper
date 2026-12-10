@@ -26,23 +26,29 @@ import org.junit.runner.RunWith
 class GallerySearchDockTest {
     @get:Rule val compose=createComposeRule()
 
-    @Test fun searchExpandsAcceptsQueryAndCloses() {
+    @Test fun searchIsAlwaysVisibleAndClearsWithoutCollapsing() {
         var query by mutableStateOf("")
+        var keyboardVisible by mutableStateOf(false)
         compose.setContent {
-            MaterialTheme { GallerySearchDock(query,{query=it},false) }
+            MaterialTheme { GallerySearchDock(query,{query=it},keyboardVisible) }
         }
-        compose.onNode(hasSetTextAction()).assertDoesNotExist()
-        compose.onNodeWithContentDescription("ค้นหาร้าน").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsNotFocused()
+        compose.onNode(hasSetTextAction()).performClick().performTextInput("497")
+        compose.runOnIdle { assertEquals("497",query); keyboardVisible=true }
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        compose.onNode(hasSetTextAction()).performTextInput("1600")
-        compose.runOnIdle { assertEquals("1600",query) }
         compose.onNodeWithText("ค้นหา").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals("1600",query) }
+        compose.runOnIdle { assertEquals("497",query); keyboardVisible=false }
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        compose.onNodeWithContentDescription("ปิดการค้นหา").performClick()
-        compose.onNodeWithContentDescription("ค้นหาร้าน").assertIsDisplayed()
+        compose.onNodeWithContentDescription("ล้างคำค้นหา").performClick()
         compose.runOnIdle { assertEquals("",query) }
-        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithContentDescription("ปิดการค้นหา").assertDoesNotExist()
+        compose.onNodeWithContentDescription("ค้นหาร้าน").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performClick().performTextInput("7-11 497")
+        compose.runOnIdle { assertEquals("7-11 497",query) }
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.runOnIdle { assertEquals("7-11 497",query) }
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
     }
 
     @Test fun compactResultsStayNearBottomAndAreClickable() {
