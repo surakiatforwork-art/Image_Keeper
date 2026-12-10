@@ -23,7 +23,13 @@ object BranchQueryBuilder {
                 b.updatedAt AS updatedAt,
                 COUNT(p.id) AS photoCount,
                 (SELECT q.localThumbPath FROM photos q WHERE q.account=b.account AND q.branchCode=b.branchCode ORDER BY q.createdAt DESC, q.id LIMIT 1) AS latestThumbPath,
-                MAX(p.createdAt) AS latestPhotoAt
+                MAX(p.createdAt) AS latestPhotoAt,
+                (SELECT group_concat(t.localThumbPath, char(10)) FROM (
+                    SELECT q.localThumbPath FROM photos q
+                    WHERE q.account=b.account AND q.branchCode=b.branchCode
+                    ORDER BY q.createdAt DESC,q.id LIMIT 5
+                ) t) AS previewThumbPaths,
+                (SELECT q.id FROM photos q WHERE q.account=b.account AND q.branchCode=b.branchCode ORDER BY q.createdAt DESC,q.id LIMIT 1) AS latestPhotoId
             FROM branches b
             LEFT JOIN photos p
                 ON p.account = b.account

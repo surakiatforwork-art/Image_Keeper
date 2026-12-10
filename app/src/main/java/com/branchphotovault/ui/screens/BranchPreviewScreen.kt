@@ -51,6 +51,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.branchphotovault.ui.components.GlassToolbar as TopAppBar
 import com.branchphotovault.ui.components.GlassCard
+import com.branchphotovault.ui.components.BranchAvatar
+import com.branchphotovault.LocalAppContainer
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.HorizontalDivider
 import com.branchphotovault.ui.components.rememberGallerySavePermission
 import com.branchphotovault.ui.components.glassBrush
 import androidx.compose.foundation.layout.aspectRatio
@@ -117,28 +126,106 @@ fun BranchPreviewScreen(
     }
     val context = LocalContext.current
 
-    var showDeleteConfirmation by remember { mutableStateOf(false) }
-    var showSendConfirmation by remember { mutableStateOf(false) }
+    val profileRepo=LocalAppContainer.current.branchProfiles
+    val profileBranch=uiState.branch
+    val profileFlow=remember(profileBranch?.account,profileBranch?.branchCode){
+        if(profileBranch==null) kotlinx.coroutines.flow.flowOf(null)
+        else profileRepo.observe(profileBranch.account,profileBranch.branchCode)
+    }
+    val branchProfile by profileFlow.collectAsStateWithLifecycle(initialValue=null)
     var editName by remember { mutableStateOf<String?>(null) }
-    editName?.let { name ->
+    var pendingProfile by remember { mutableStateOf<Uri?>(null) }
+    var resetProfile by remember { mutableStateOf(false) }
+    var chooseProfilePhoto by remember { mutableStateOf(false) }
+    var profileBusy by remember { mutableStateOf(false) }
+    var editError by remember { mutableStateOf<String?>(null) }
+    fun dismissEdit() {
+        if(profileBusy)return
+        editName=null
+        pendingProfile=null
+        resetProfile=false
+        chooseProfilePhoto=false
+        editError=null
+    }
+    fun stageProfile(uri:Uri) {
+        pendingProfile=uri
+        resetProfile=false
+        chooseProfilePhoto=false
+        editError=null
+    }
+    val profileLauncher=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->
+        if(uri!=null&&editName!=null)stageProfile(uri)
+    }
+    if(chooseProfilePhoto) AlertDialog(onDismissRequest={chooseProfilePhoto=false},title={Text("เลือกภาพโปรไฟล์")},text={
+        LazyVerticalGrid(columns=GridCells.Fixed(3),modifier=Modifier.fillMaxWidth().heightIn(max=360.dp),
+            horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            items(visiblePhotos,key={it.id}){photo->
+                AsyncImage(File(photo.localThumbPath),contentDescription="ใช้ภาพเป็นโปรไฟล์",contentScale=ContentScale.Crop,
+                    modifier=Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).clickable{stageProfile(Uri.fromFile(File(photo.localMainPath)))})
+            }
+        }
+    },confirmButton={TextButton(onClick={chooseProfilePhoto=false}){Text("กลับ")}})
+    val target=profileBranch
+    val name=editName
+    if(name!=null&&target!=null&&!chooseProfilePhoto) {
+        val nameChanged=name.trim()!=target.shopName
+        val changed=nameChanged||pendingProfile!=null||resetProfile
         AlertDialog(
-            onDismissRequest = { editName = null },
-            title = { Text("เปลี่ยนชื่อร้าน") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${uiState.branch?.account.orEmpty()} · ${uiState.branch?.branchCode.orEmpty()}")
-                    OutlinedTextField(value = name, onValueChange = { editName = it },
-                        label = { Text("ชื่อร้าน") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("เปลี่ยนเฉพาะชื่อร้าน รูปภาพเดิมจะยังอยู่ครบ")
+            onDismissRequest=::dismissEdit,
+            title={Text("แก้ไขข้อมูลสาขา")},
+            text={
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        val staged=pendingProfile
+                        if(staged!=null) AsyncImage(staged,contentDescription="ตัวอย่างโปรไฟล์ใหม่",
+                            modifier=Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
+                        else BranchAvatar(target.account,target.branchCode,Modifier.size(76.dp),forceDefault=resetProfile)
+                        Column(Modifier.weight(1f)){
+                            Text("รูปโปรไฟล์สาขา",style=MaterialTheme.typography.titleSmall)
+                            Text(if(resetProfile)"ใช้โลโก้ Account" else if(staged!=null)"รูปใหม่" else if(branchProfile!=null)"รูปที่ตั้งไว้" else "โลโก้ Account",
+                                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Button(onClick={chooseProfilePhoto=true},enabled=!profileBusy&&uiState.photos.isNotEmpty(),modifier=Modifier.fillMaxWidth()){
+                        Icon(Icons.Rounded.PhotoLibrary,null);Spacer(Modifier.width(8.dp));Text("เลือกภาพในสาขา")
+                    }
+                    FilledTonalButton(onClick={profileLauncher.launch("image/*")},enabled=!profileBusy,modifier=Modifier.fillMaxWidth()){
+                        Icon(Icons.Rounded.Download,null);Spacer(Modifier.width(8.dp));Text("เลือกจากแกลเลอรี่เครื่อง")
+                    }
+                    if((branchProfile!=null||pendingProfile!=null)&&!resetProfile)TextButton(enabled=!profileBusy,onClick={
+                        pendingProfile=null;resetProfile=branchProfile!=null;editError=null
+                    }){Text("ลบรูปโปรไฟล์",color=MaterialTheme.colorScheme.error)}
+                    HorizontalDivider()
+                    Text(target.account+" · "+target.branchCode,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(value=name,onValueChange={editName=it},label={Text("ชื่อร้าน")},
+                        singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!profileBusy)
+                    Text("การแก้ไขไม่เปลี่ยนรหัสสาขาหรือภาพเดิม",style=MaterialTheme.typography.bodySmall)
+                    editError?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+                    if(profileBusy) CircularProgressIndicator(Modifier.size(22.dp))
                 }
             },
-            confirmButton = { TextButton(enabled = name.isNotBlank() && !name.trim().startsWith("="), onClick = {
-                editName = null
-                viewModel.renameBranch(name)
-            }) { Text("บันทึก") } },
-            dismissButton = { TextButton(onClick = { editName = null }) { Text("ยกเลิก") } }
+            confirmButton={TextButton(enabled=!profileBusy&&changed&&name.isNotBlank()&&!name.trim().startsWith("="),onClick={
+                val chosen=pendingProfile
+                val clear=resetProfile
+                profileBusy=true;editError=null
+                coroutineScope.launch {
+                    try {
+                        if(chosen!=null)profileRepo.set(target.account,target.branchCode,chosen)
+                        else if(clear)profileRepo.clear(target.account,target.branchCode)
+                        profileBusy=false
+                        dismissEdit()
+                        if(nameChanged)viewModel.renameBranch(name)
+                        else snackbarHostState.showSnackbar(if(clear)"กลับไปใช้โลโก้แล้ว" else "ตั้งโปรไฟล์สาขาแล้ว")
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:Exception){editError="บันทึกรูปโปรไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง"}
+                    finally{profileBusy=false}
+                }
+            }){Text("บันทึก")}},
+            dismissButton={TextButton(enabled=!profileBusy,onClick=::dismissEdit){Text("ยกเลิก")}}
         )
     }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showSendConfirmation by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -352,20 +439,7 @@ fun BranchPreviewScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Outlined.Storefront,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                }
+                                BranchAvatar(branch.account,branch.branchCode,Modifier.size(56.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -385,8 +459,8 @@ fun BranchPreviewScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = { editName = branch.shopName }, enabled = !uiState.isProcessing) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "เปลี่ยนชื่อร้าน")
+                                IconButton(onClick = { pendingProfile=null;resetProfile=false;editError=null;editName = branch.shopName }, enabled = !uiState.isProcessing&&!profileBusy) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "แก้ไขชื่อร้านและรูปโปรไฟล์")
                                 }
                                 Surface(
                                     color = MaterialTheme.colorScheme.tertiaryContainer,

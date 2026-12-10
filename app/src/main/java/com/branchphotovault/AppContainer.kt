@@ -1,6 +1,8 @@
 package com.branchphotovault
 
 import android.content.Context
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.branchphotovault.data.local.AppDatabase
 import com.branchphotovault.data.remote.AppsScriptService
 import com.branchphotovault.data.repository.BranchRepository
@@ -47,6 +49,15 @@ class AppContainer(context: Context) {
     val photoCount = database.photoDao().observePhotoCount()
     val branchCount = database.branchDao().observeBranchCount()
     val settingsRepository = SettingsRepository(appContext)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val expiredPhotoCount = settingsRepository.retentionMonthsFlow.flatMapLatest { months ->
+        kotlinx.coroutines.flow.flow {
+            while(true) {
+                emit(com.branchphotovault.util.GalleryDates.cutoff(months))
+                kotlinx.coroutines.delay(30_000)
+            }
+        }.flatMapLatest { database.photoDao().observeExpiredCount(it) }
+    }.distinctUntilChanged()
     val appsScriptService: AppsScriptService = retrofit.create(AppsScriptService::class.java)
 
     val branchRepository = BranchRepository(
@@ -65,7 +76,9 @@ class AppContainer(context: Context) {
         context = appContext
     )
 
-    val captureController by lazy { com.branchphotovault.data.repository.KeeperCaptureController(appContext, database, photoRepository) }
+    val branchProfiles=com.branchphotovault.data.repository.BranchProfileRepository(appContext,database.branchDao())
+    val pendingRepository=com.branchphotovault.data.repository.PendingPhotoRepository(appContext,database)
+    val captureController by lazy { com.branchphotovault.data.repository.KeeperCaptureController(appContext,database,photoRepository,pendingRepository) }
 
     val workerFactory = BranchPhotoVaultWorkerFactory(
         photoRepository = photoRepository,

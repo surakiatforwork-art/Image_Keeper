@@ -26,14 +26,15 @@ class PhotoViewerViewModel(
     private val photoRepository: PhotoRepository,
     account: String,
     branchCode: String,
-    initialPhotoId: String
+    initialPhotoId: String,
+    global:Boolean=false
 ) : ViewModel() {
 
     private val isSavingToGallery = MutableStateFlow(false)
     private val isDeleting = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
 
-    private val photosFlow = photoRepository.observePhotosForBranch(account, branchCode)
+    private val photosFlow = if(global) photoRepository.observeAllPhotos() else photoRepository.observePhotosForBranch(account, branchCode)
 
     val uiState: StateFlow<PhotoViewerUiState> = combine(
         photosFlow,
@@ -114,7 +115,8 @@ class PhotoViewerViewModel(
             photoRepository: PhotoRepository,
             account: String,
             branchCode: String,
-            initialPhotoId: String
+            initialPhotoId: String,
+            global:Boolean=false
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -123,7 +125,7 @@ class PhotoViewerViewModel(
                         photoRepository = photoRepository,
                         account = account,
                         branchCode = branchCode,
-                        initialPhotoId = initialPhotoId
+                        initialPhotoId = initialPhotoId, global=global
                     ) as T
                 }
             }

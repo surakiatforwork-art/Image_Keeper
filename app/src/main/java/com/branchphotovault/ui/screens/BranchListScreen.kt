@@ -63,17 +63,14 @@ fun BranchListScreen(
     onOpenBranch: (account: String, branchCode: String) -> Unit,
     onTab: (String)->Unit = {},
     onPreviewPhoto: (String,String,String)->Unit = {_,_,_->},
-    onQuickCapture: (String,String)->Unit = onOpenBranch
+    onExpired: ()->Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val container = com.branchphotovault.LocalAppContainer.current
     val totalPhotos by container.photoCount.collectAsStateWithLifecycle(initialValue=0)
     val totalBranches by container.branchCount.collectAsStateWithLifecycle(initialValue=0)
+    val expiredCount by container.expiredPhotoCount.collectAsStateWithLifecycle(initialValue=null)
     val snackbar = remember { SnackbarHostState() }
-    var quickCapture by remember { mutableStateOf(false) }
-    if(quickCapture) DashboardBranchPicker(onDismiss={quickCapture=false},onPick={a,b->
-        quickCapture=false;onQuickCapture(a,b)
-    })
     val scope = rememberCoroutineScope()
 
     val dark = MaterialTheme.colorScheme.background.luminance() < .35f
@@ -85,37 +82,20 @@ fun BranchListScreen(
         viewModel.clearMessage()
     }
     // Reserve the keyboard/navigation area ONCE, outside Scaffold.
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-        GalleryBackgroundWaves(dark)
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 if (keyboardVisible) {
                     CompactSearchHeader(uiState.branches.size, dark)
-                } else Column { GalleryRibbonHeader(
-                    dark = dark,
-                    syncing = uiState.isSyncing,
-                    onSync = viewModel::syncBranches,
-                    onSettings = onOpenSettings,
-                    onAddBranch = onAddBranch
-                )
-                    DashboardSummary(totalPhotos,totalBranches,uiState.lastSyncAt,uiState.isSyncing,onTab)
-                }
-            },
-            bottomBar = {
-                Column {
-                GallerySearchDock(
-                    value = uiState.searchText,
-                    onValueChange = viewModel::updateSearch,
-                    keyboardVisible = keyboardVisible
-                )
-                if (!keyboardVisible) DashboardNavigation("branch_list",onTab)
-                }
-            },
-            floatingActionButton = {
-                if(!keyboardVisible) FloatingActionButton(onClick={quickCapture=true}) {
-                    Icon(Icons.Rounded.CameraAlt,contentDescription="เลือกร้านเพื่อถ่ายภาพ")
+                } else Column {
+                    if(!LocalDashboardEmbedded.current) GalleryRibbonHeader(
+                        dark = dark,syncing=uiState.isSyncing,onSync=viewModel::syncBranches,
+                        onSettings=onOpenSettings,onAddBranch=onAddBranch
+                    )
+                    DashboardSummary(totalPhotos,totalBranches,expiredCount,uiState.isSyncing,onTab,onExpired)
                 }
             },
             snackbarHost = { SnackbarHost(hostState = snackbar) }
@@ -130,12 +110,7 @@ fun BranchListScreen(
                 onOnlyWithPhotosChange = viewModel::updateOnlyWithPhotos,
                 onPhotoFilterChange = viewModel::updatePhotoFilter,
                 onBranchClick = onOpenBranch,
-                onPreview = { a,b ->
-                    scope.launch {
-                        val photo=container.photoRepository.observePhotosForBranch(a,b).first().firstOrNull()
-                        if(photo!=null) onPreviewPhoto(a,b,photo.id)
-                    }
-                }
+                onPreview = { a,b,id -> onPreviewPhoto(a,b,id) }
             )
         }
     }
@@ -147,68 +122,46 @@ internal fun GalleryRibbonHeader(
     syncing: Boolean,
     onSync: () -> Unit,
     onSettings: () -> Unit,
-    onAddBranch: () -> Unit
+    onAddBranch: () -> Unit,
+    enabled:Boolean=true,
+    lastSyncAt:Long?=null
 ) {
     var overflowExpanded by remember { mutableStateOf(false) }
-    val gradient = if (dark) {
-        listOf(Color(0xFF1D1C4D), Color(0xFF353075), Color(0xFF5936A4))
-    } else {
-        listOf(Color(0xFF47229A), Color(0xFF6236C5), Color(0xFF933DE4))
-    }
-    Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(gradient))) {
-        Canvas(Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            val ribbon = Path().apply {
-                moveTo(0f, h*.66f)
-                cubicTo(w*.24f, h*.92f, w*.41f, h*.87f, w*.60f, h*.44f)
-                cubicTo(w*.76f, h*.17f, w*.87f, h*.26f, w, h*.20f)
-                lineTo(w, 0f); lineTo(0f, 0f); close()
-            }
-            drawPath(ribbon, Color.White.copy(alpha=if(dark) .06f else .13f))
-            val wave = Path().apply {
-                moveTo(0f,h*.85f)
-                cubicTo(w*.18f,h*.64f,w*.36f,h*1.03f,w*.58f,h*.82f)
-                cubicTo(w*.79f,h*.53f,w*.89f,h*.91f,w,h*.66f)
-                lineTo(w,h); lineTo(0f,h);close()
-            }
-            drawPath(wave, Color(0xFFCAA6FF).copy(alpha=if(dark) .12f else .26f))
-        }
+    val scheme=MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(if(dark)listOf(Color(0xFF3C246A),Color(0xFF59348E)) else listOf(Color(0xFF5827A8),Color(0xFF7A38DD))))) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding()
-                .height(78.dp)
-                .padding(start=15.dp,end=9.dp,bottom=10.dp),
+                .height(52.dp)
+                .padding(start=12.dp,end=6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painterResource(R.drawable.keeper_ghost_inapp),
                 contentDescription="ผีน้อย Image Keeper",
-                modifier=Modifier.size(49.dp)
+                modifier=Modifier.size(32.dp)
             )
             Spacer(Modifier.width(7.dp))
-            Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                Text(
-                    "Image Keeper", style=MaterialTheme.typography.titleLarge,
-                    fontWeight=FontWeight.Bold, color=Color.White,
-                    maxLines=1, overflow=TextOverflow.Ellipsis
-                )
-                Text("Branch Photo Vault", style=MaterialTheme.typography.bodySmall,
-                    color=Color.White.copy(alpha=.85f))
-            }
+            Text("Image Keeper",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,
+                fontWeight=FontWeight.Bold,color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
             // Keep secondary actions together; search stays in the bottom dock.
             Box {
-                IconButton(onClick={overflowExpanded=true}) {
+                IconButton(onClick={overflowExpanded=true},enabled=enabled) {
                     Icon(
                         Icons.Rounded.MoreVert,
                         contentDescription="เมนูเพิ่มเติม",
                         tint=Color.White,
-                        modifier=Modifier.size(29.dp)
+                        modifier=Modifier.size(24.dp)
                     )
                 }
                 DropdownMenu(
                     expanded=overflowExpanded,
                     onDismissRequest={overflowExpanded=false}
                 ) {
+                    lastSyncAt?.let { at ->
+                        val context=LocalContext.current
+                        DropdownMenuItem(text={Text("ซิงก์ล่าสุด "+DateFormat.getMediumDateFormat(context).format(Date(at))+" "+DateFormat.getTimeFormat(context).format(Date(at)),style=MaterialTheme.typography.bodySmall)},onClick={},enabled=false)
+                        HorizontalDivider()
+                    }
                     DropdownMenuItem(
                         text={Text("ตั้งค่า")},
                         leadingIcon={Icon(Icons.Rounded.Settings,contentDescription=null)},
@@ -284,7 +237,7 @@ internal fun BranchListContent(
     onSortChange: (BranchSortOption)->Unit,
     onOnlyWithPhotosChange: (Boolean)->Unit,
     onBranchClick: (account:String,branchCode:String)->Unit,
-    onPreview: ((String,String)->Unit)? = null,
+    onPreview: ((String,String,String)->Unit)? = null,
     onPhotoFilterChange: (String)->Unit = { onOnlyWithPhotosChange(it=="with") }
 ) {
     var accountExpanded by remember { mutableStateOf(false) }
@@ -303,11 +256,15 @@ internal fun BranchListContent(
     LazyColumn(
         state=if(compactSearch) searchState else browseState,
         modifier=modifier.fillMaxSize(),
-        contentPadding=PaddingValues(start=16.dp,end=16.dp,top=if(compactSearch) 6.dp else 15.dp,bottom=if(compactSearch) 4.dp else 16.dp),
-        verticalArrangement=if(compactSearch) Arrangement.spacedBy(8.dp,Alignment.Bottom) else Arrangement.spacedBy(12.dp)
+        contentPadding=PaddingValues(start=10.dp,end=10.dp,top=if(compactSearch) 4.dp else 6.dp,bottom=if(compactSearch) 4.dp else 80.dp),
+        verticalArrangement=if(compactSearch) Arrangement.spacedBy(4.dp,Alignment.Bottom) else Arrangement.spacedBy(4.dp)
     ) {
         if(!compactSearch) item {
-            Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=3.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text("สาขา",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                    Text(uiState.branches.size.toString()+" สาขา",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
+                }
                 // 60% Filter | 30% Sort | 10% Photos only, all on one row.
                 Row(
                     Modifier.fillMaxWidth(),
@@ -381,31 +338,7 @@ internal fun BranchListContent(
                         FilterChip(selected=current==key,onClick={onPhotoFilterChange(key)},label={Text(label,maxLines=1)},modifier=Modifier.weight(1f))
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement=Arrangement.End
-                ) {
-                    Text(
-                        uiState.branches.size.toString()+" สาขา",
-                        style=MaterialTheme.typography.labelMedium,
-                        color=scheme.onSurfaceVariant
-                    )
-                }
-                Row(Modifier.fillMaxWidth().padding(top=4.dp),
-                    verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Outlined.Storefront,contentDescription=null,
-                        tint=scheme.primary,modifier=Modifier.size(26.dp))
-                    Text("รายการสาขา",style=MaterialTheme.typography.titleLarge,
-                        fontWeight=FontWeight.Bold)
-                }
-                val lastSyncText=uiState.lastSyncAt?.let {
-                    DateFormat.getMediumDateFormat(context).format(Date(it))+" · "+
-                        DateFormat.getTimeFormat(context).format(Date(it))
-                } ?: "ยังไม่เคยซิงก์"
-                Text("ซิงก์ล่าสุด "+lastSyncText,
-                    style=MaterialTheme.typography.bodySmall,
-                    color=scheme.onSurfaceVariant)
+
             }
         }
         if(uiState.branches.isEmpty()) {
@@ -433,7 +366,7 @@ internal fun BranchListContent(
             items(uiState.branches,key={it.account+"_"+it.branchCode}) {branch->
                 BranchListItemCard(branch=branch,
                     onClick={onBranchClick(branch.account,branch.branchCode)},
-                    onPreview=onPreview?.let { { it(branch.account,branch.branchCode) } })
+                    onPreview=branch.latestPhotoId?.let { id -> onPreview?.let { preview -> { preview(branch.account,branch.branchCode,id) } } })
             }
         }
     }
@@ -444,7 +377,7 @@ internal fun BranchListContent(
 private fun CompactSearchHeader(count: Int, dark: Boolean) {
     Row(
         Modifier.fillMaxWidth().background(if(dark) Color(0xFF211E40) else Color(0xFFF4F0FF))
-            .statusBarsPadding().height(36.dp).padding(horizontal=16.dp),
+            .height(36.dp).padding(horizontal=16.dp),
         horizontalArrangement=Arrangement.SpaceBetween,
         verticalAlignment=Alignment.CenterVertically
     ) {
@@ -459,16 +392,17 @@ private fun CompactSearchHeader(count: Int, dark: Boolean) {
 internal fun GallerySearchDock(
     value: String,
     onValueChange: (String) -> Unit,
-    keyboardVisible: Boolean
+    keyboardVisible: Boolean,
+    enabled:Boolean=true
 ) {
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     GlassSearchBar(
         value=value,
         onValueChange=onValueChange,
+        enabled=enabled,
         modifier=Modifier.fillMaxWidth()
-            .padding(start=14.dp,end=16.dp,top=if(keyboardVisible) 4.dp else 8.dp,
-                bottom=if(keyboardVisible) 4.dp else 12.dp),
+            .padding(start=10.dp,end=10.dp,top=4.dp,bottom=6.dp),
         onSearch={
             keyboard?.hide()
             focus.clearFocus()
@@ -478,7 +412,7 @@ internal fun GallerySearchDock(
 
 /** One-line 44dp filter controls in place of full-size 66dp cards. */
 @Composable
-private fun CompactBranchFilter(
+internal fun CompactBranchFilter(
     value: String,
     label: String,
     onClick: () -> Unit,
@@ -487,12 +421,12 @@ private fun CompactBranchFilter(
 ) {
     val scheme=MaterialTheme.colorScheme
     val dark=scheme.background.luminance()<.35f
-    val shape=RoundedCornerShape(13.dp)
+    val shape=RoundedCornerShape(10.dp)
     Row(
         modifier
             .clip(shape)
-            .background(if(dark) Color(0xFF2F2A54) else Color(0xFFF3F0FF))
-            .border(1.dp,if(dark) Color(0xFF61578D) else Color(0xFFE2D9F7),shape)
+            .background(scheme.surface)
+            .border(.8.dp,scheme.outlineVariant,shape)
             .clickable(role=Role.Button,onClick=onClick)
             .heightIn(min=44.dp)
             .padding(horizontal=if (short) 7.dp else 11.dp,vertical=6.dp),

@@ -51,6 +51,8 @@ fun GallerySortDropdown(
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .background(scheme.surfaceVariant)
+                .border(1.dp,scheme.outlineVariant,RoundedCornerShape(10.dp))
                 .clickable { expanded = true }
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -60,19 +62,19 @@ fun GallerySortDropdown(
                 Icons.Outlined.Sort,
                 contentDescription = "จัดเรียงภาพ",
                 modifier = Modifier.size(20.dp),
-                tint = scheme.onPrimary
+                tint = scheme.onSurfaceVariant
             )
             Text(
                 if (config.sort == GalleryPhotoSort.NEWEST_FIRST) "ล่าสุด" else "เก่าสุด",
                 style = MaterialTheme.typography.labelMedium,
-                color = scheme.onPrimary,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1
             )
             Icon(
                 Icons.Outlined.KeyboardArrowDown,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = scheme.onPrimary
+                tint = scheme.onSurfaceVariant
             )
         }
         DropdownMenu(

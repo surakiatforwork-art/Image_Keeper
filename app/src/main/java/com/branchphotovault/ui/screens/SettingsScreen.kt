@@ -11,6 +11,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Folder
+import com.branchphotovault.ui.components.CompactDashboardTitle
+import com.branchphotovault.ui.components.CompactSettingsSection
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import com.branchphotovault.ui.components.GlassButton as Button
 import com.branchphotovault.ui.components.GlassSecondaryButton as SecondaryButton
@@ -49,6 +56,7 @@ fun SettingsScreen(
     bottomBar: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    DashboardSwipeGuard(uiState.isSaving||uiState.isCheckingApi||uiState.isCleaningUp)
     val selectedTheme by viewModel.themeMode.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -60,14 +68,10 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("ตั้งค่า") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
+            if(LocalDashboardEmbedded.current) CompactDashboardTitle(title={Text("ตั้งค่า")})
+            else TopAppBar(title={Text("ตั้งค่า")},navigationIcon={IconButton(onClick=onBack){
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack,contentDescription="Back")
+            }})
         },
         bottomBar = bottomBar,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
@@ -78,93 +82,47 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal=16.dp,vertical=16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal=10.dp,vertical=6.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            AppThemePicker(
-                selected = selectedTheme,
-                onSelected = viewModel::updateThemeMode,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Card(Modifier.fillMaxWidth()) {
-                com.phantom.camera.core.FrontZoomSlider(Modifier.padding(16.dp))
+            CompactSettingsSection("ธีมแอป",selectedTheme.description,Icons.Outlined.Palette) {
+                AppThemePicker(selected=selectedTheme,onSelected=viewModel::updateThemeMode,modifier=Modifier.fillMaxWidth())
             }
-            KeeperUpdatesCard(modifier = Modifier.fillMaxWidth())
+            CompactSettingsSection("กล้องและคุณภาพภาพ","เลนส์หน้า · ขนาดภาพ · อัตราส่วน",Icons.Outlined.CameraAlt) {
+                Card(Modifier.fillMaxWidth()) { com.phantom.camera.core.FrontZoomSlider(Modifier.padding(12.dp)) }
+                SettingsChoiceCard(title="ขนาดภาพที่บันทึก",supportingText="มีผลกับภาพที่ถ่ายหรือนำเข้าใหม่",
+                    options=ImageSizeOption.entries.toList(),selectedOption=uiState.imageSizeOption,
+                    optionLabel={it.label},onOptionSelected=viewModel::updateImageSizeOption)
+                SettingsChoiceCard(title="อัตราส่วนภาพที่บันทึก",supportingText="ภาพใหม่จะถูกครอปจากกึ่งกลางก่อนบันทึก",
+                    options=ImageAspectRatioOption.entries.toList(),selectedOption=uiState.imageAspectRatioOption,
+                    optionLabel={it.label},onOptionSelected=viewModel::updateImageAspectRatioOption)
+            }
+            CompactSettingsSection("ระยะเวลาเก็บภาพ",uiState.retentionMonths.toString()+" เดือน",Icons.Outlined.Storage) {
+                OutlinedTextField(value=uiState.retentionMonths.toString(),onValueChange=viewModel::updateRetentionMonths,
+                    modifier=Modifier.fillMaxWidth(),label={Text("ระยะเวลาเก็บภาพ (เดือน)")},
+                    supportingText={Text("ค่าเริ่มต้น 3 เดือน")},singleLine=true)
+                SecondaryButton(onClick=viewModel::cleanupExpiredPhotos,enabled=!uiState.isCleaningUp,modifier=Modifier.fillMaxWidth()){
+                    if(uiState.isCleaningUp)CircularProgressIndicator(strokeWidth=2.dp) else Text("ล้างภาพที่หมดอายุ")
+                }
+            }
             PhotoTransferCard()
-            OutlinedTextField(
-                value = uiState.baseUrl,
-                onValueChange = viewModel::updateBaseUrl,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("การเชื่อมต่อ Apps Script") },
-                supportingText = { Text("ที่อยู่เว็บแอปสำหรับซิงก์ข้อมูลสาขา") },
-                singleLine = true
-            )
-            OutlinedTextField(
-                value = uiState.retentionMonths.toString(),
-                onValueChange = viewModel::updateRetentionMonths,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("ระยะเวลาเก็บภาพ (เดือน)") },
-                supportingText = { Text("ค่าเริ่มต้น 3 เดือน") },
-                singleLine = true
-            )
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("โฟลเดอร์แกลเลอรี่",style=androidx.compose.material3.MaterialTheme.typography.titleMedium)
-                    Text("Pictures/Image Keeper",style=androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color=androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+            CompactSettingsSection("การเชื่อมต่อ","Apps Script · ซิงก์รายการสาขา",Icons.Outlined.Link) {
+                OutlinedTextField(value=uiState.baseUrl,onValueChange=viewModel::updateBaseUrl,modifier=Modifier.fillMaxWidth(),
+                    label={Text("การเชื่อมต่อ Apps Script")},supportingText={Text("ที่อยู่เว็บแอปสำหรับซิงก์ข้อมูลสาขา")},singleLine=true)
+                SecondaryButton(onClick=viewModel::checkApi,enabled=!uiState.isCheckingApi,modifier=Modifier.fillMaxWidth()){
+                    if(uiState.isCheckingApi)CircularProgressIndicator(strokeWidth=2.dp) else Text("ตรวจสอบการเชื่อมต่อ")
+                }
+            }
+            CompactSettingsSection("โฟลเดอร์แกลเลอรี่","Pictures/Image Keeper",Icons.Outlined.Folder) {
+                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                    Text("Pictures/Image Keeper",style=androidx.compose.material3.MaterialTheme.typography.bodyMedium)
                     Text("ชื่อไฟล์: Account_เลขสาขา_วันเวลาบันทึก_รหัสไม่ซ้ำ.jpg",
-                        style=androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                        color=androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                        style=androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }}
             }
-            SettingsChoiceCard(
-                title = "ขนาดภาพที่บันทึก",
-                supportingText = "มีผลกับภาพที่ถ่ายหรือนำเข้าใหม่",
-                options = ImageSizeOption.entries.toList(),
-                selectedOption = uiState.imageSizeOption,
-                optionLabel = { it.label },
-                onOptionSelected = viewModel::updateImageSizeOption
-            )
-            SettingsChoiceCard(
-                title = "อัตราส่วนภาพที่บันทึก",
-                supportingText = "ภาพใหม่จะถูกครอปจากกึ่งกลางก่อนบันทึก",
-                options = ImageAspectRatioOption.entries.toList(),
-                selectedOption = uiState.imageAspectRatioOption,
-                optionLabel = { it.label },
-                onOptionSelected = viewModel::updateImageAspectRatioOption
-            )
-            Button(
-                onClick = viewModel::saveSettings,
-                enabled = !uiState.isSaving,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (uiState.isSaving) {
-                    CircularProgressIndicator(strokeWidth = 2.dp)
-                } else {
-                    Text("บันทึกการตั้งค่า")
-                }
-            }
-            SecondaryButton(
-                onClick = viewModel::checkApi,
-                enabled = !uiState.isCheckingApi,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (uiState.isCheckingApi) {
-                    CircularProgressIndicator(strokeWidth = 2.dp)
-                } else {
-                    Text("ตรวจสอบการเชื่อมต่อ")
-                }
-            }
-            SecondaryButton(
-                onClick = viewModel::cleanupExpiredPhotos,
-                enabled = !uiState.isCleaningUp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (uiState.isCleaningUp) {
-                    CircularProgressIndicator(strokeWidth = 2.dp)
-                } else {
-                    Text("ล้างภาพที่หมดอายุ")
-                }
+            KeeperUpdatesCard(modifier=Modifier.fillMaxWidth())
+            Button(onClick=viewModel::saveSettings,enabled=!uiState.isSaving,modifier=Modifier.fillMaxWidth()){
+                if(uiState.isSaving)CircularProgressIndicator(strokeWidth=2.dp) else Text("บันทึกการตั้งค่า")
             }
         }
     }

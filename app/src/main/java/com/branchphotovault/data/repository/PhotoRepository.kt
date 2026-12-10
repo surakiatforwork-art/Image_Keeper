@@ -47,7 +47,7 @@ class PhotoRepository(
     private suspend fun removeRowsAndFiles(photos: List<PhotoEntity>) {
         if (photos.isEmpty()) return
         withContext(NonCancellable) {
-            photoDao.deleteByIds(photos.map { it.id })
+            photos.map { it.id }.chunked(400).forEach { photoDao.deleteByIds(it) }
             // Never remove a file that is still referenced by another record.
             val paths = try {
                 photoDao.getAllForTransfer().flatMap { listOf(it.localMainPath, it.localThumbPath) }
@@ -89,6 +89,17 @@ class PhotoRepository(
             if (!committed) { main.delete(); thumb.delete() }
             throw error
         }
+    }
+
+    fun observeAllPhotos():Flow<List<PhotoEntity>> = photoDao.observeAllPhotos()
+
+    // Only the IDs the user confirmed, and only if still expired under the saved policy.
+    suspend fun deleteConfirmedExpired(ids:List<String>):Int = serializedPhotoWork {
+        val cutoff=com.branchphotovault.util.GalleryDates.cutoff(settingsRepository.getRetentionMonths())
+        val candidates=ids.distinct().chunked(400).flatMap { photoDao.getPhotosByIds(it) }
+            .filter { it.createdAt<cutoff }
+        removeRowsAndFiles(candidates)
+        candidates.size
     }
 
     fun observePhotosForBranch(account: String, branchCode: String): Flow<List<PhotoEntity>> {
@@ -166,17 +177,14 @@ class PhotoRepository(
 
     suspend fun deletePhotos(photoIds: List<String>): Int = serializedPhotoWork {
         if (photoIds.isEmpty()) return@serializedPhotoWork 0
-        val photos = photoDao.getPhotosByIds(photoIds)
+        val photos = photoIds.distinct().chunked(400).flatMap { photoDao.getPhotosByIds(it) }
         removeRowsAndFiles(photos)
         photos.size
     }
 
     suspend fun cleanupExpiredPhotos(retentionMonths: Int? = null): Int = serializedPhotoWork {
         val months = retentionMonths ?: settingsRepository.getRetentionMonths()
-        val calendar = Calendar.getInstance().apply {
-            add(Calendar.MONTH, -months)
-        }
-        val cutoff = calendar.timeInMillis
+        val cutoff = com.branchphotovault.util.GalleryDates.cutoff(months)
         val expiredPhotos = photoDao.getPhotosOlderThan(cutoff)
         if (expiredPhotos.isEmpty()) return@serializedPhotoWork 0
         removeRowsAndFiles(expiredPhotos)
@@ -190,7 +198,7 @@ class PhotoRepository(
         onProgress: suspend (exported: Int, total: Int) -> Unit
     ): ExportSummary = serializedPhotoWork {
         val photos = when {
-            !photoIds.isNullOrEmpty() -> photoDao.getPhotosByIds(photoIds)
+            !photoIds.isNullOrEmpty() -> photoIds.distinct().chunked(400).flatMap { photoDao.getPhotosByIds(it) }
             !account.isNullOrBlank() && !branchCode.isNullOrBlank() -> {
                 photoDao.getPhotosForBranch(account, branchCode)
             }

@@ -46,7 +46,7 @@ class EcosystemMigrationTest {
             old.execSQL("INSERT INTO capture_jobs VALUES(1,?,?,1234,0)",arrayOf(main.absolutePath,payload))
             old.version = 2
         }
-        val db = Room.databaseBuilder(ctx,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_2_3,AppDatabase.MIGRATION_3_4).build()
+        val db = Room.databaseBuilder(ctx,AppDatabase::class.java,name).addMigrations(AppDatabase.MIGRATION_2_3,AppDatabase.MIGRATION_3_4,AppDatabase.MIGRATION_4_5).build()
         try {
             val rows = db.photoDao().getAllForTransfer()
             assertEquals(8,rows.size)

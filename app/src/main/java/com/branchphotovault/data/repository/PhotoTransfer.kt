@@ -71,6 +71,9 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
     suspend fun export(uri: Uri, filter: TransferFilter, onProgress: (BackupProgress) -> Unit = {}): Int = withContext(Dispatchers.IO) {
         // One consistent metadata snapshot, without holding a DB lock during I/O.
         val (photos, branches) = db.withTransaction {
+            require(db.pendingPhotos().count()==0 && db.captureJobs().all().isEmpty()) {
+                "มีภาพรอจัดเก็บหรือรอประมวลผล กรุณาจัดเก็บเข้าสาขาก่อนสำรอง ZIP"
+            }
             val selected = db.photoDao().getAllForTransfer().filter(filter::matches)
             require(selected.isNotEmpty()) { "No photos match the filter." }
             val branchMap = db.branchDao().getAllForTransfer().associateBy { it.account to it.branchCode }
@@ -241,6 +244,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
                     // turn a skipped photo into an undetected missing restore.
                     val current=db.photoDao().getAllForTransfer().associateBy { it.id }
                     require(duplicates.all { current[it.id] == it }) { "Existing photos changed during restore. Retry." }
+                    require(added.none { db.pendingPhotos().get(it.id)!=null }) { "มีภาพรอจัดเก็บที่ใช้ ID เดียวกัน" }
                     require(added.none { current.containsKey(it.id) }) { "New photo ID appeared during restore. Retry." }
                     val branches=added.distinctBy { it.account to it.branchCode }.map { p ->
                         (branchMap[p.account to p.branchCode]

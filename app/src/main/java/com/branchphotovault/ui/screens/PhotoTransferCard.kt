@@ -4,6 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
+import com.branchphotovault.ui.components.CompactSettingsHeader
 import com.branchphotovault.ui.components.GlassCard as Card
 import com.branchphotovault.ui.components.GlassButton as Button
 import com.branchphotovault.ui.components.GlassSecondaryButton as OutlinedButton
@@ -44,6 +47,7 @@ internal fun PhotoTransferCard() {
     val backup by remember(context.applicationContext) { BackupExport.observe(context) }.collectAsStateWithLifecycle()
     var importBusy by remember { mutableStateOf(false) }
     val busy = importBusy || backup.active
+    DashboardSwipeGuard(busy)
     var confirmCancel by remember { mutableStateOf(false) }
     var choosingDestination by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -155,8 +159,12 @@ internal fun PhotoTransferCard() {
         )
     }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val forceOpen=busy||choosingDestination||importUri!=null
+    CompactSettingsHeader("นำเข้า / ส่งออก","สำรองและกู้คืนไฟล์ ZIP ในเครื่อง",Icons.Outlined.Archive,
+        expanded||forceOpen,{expanded=!expanded},enabled=!forceOpen)
+    if(expanded||forceOpen) Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("นำเข้า / ส่งออกรูป", style = MaterialTheme.typography.titleMedium)
             Text("เก็บภาพและข้อมูลสาขาเป็นไฟล์ ZIP · เว้นตัวกรองว่างเพื่อใช้ทุกรูป",
                 style=MaterialTheme.typography.bodySmall,

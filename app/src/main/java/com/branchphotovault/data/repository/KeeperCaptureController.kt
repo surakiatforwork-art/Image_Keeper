@@ -13,7 +13,8 @@ import java.util.UUID
 class KeeperCaptureController(
     context: Context,
     private val db: AppDatabase,
-    private val repo: PhotoRepository
+    private val repo: PhotoRepository,
+    private val pending:PendingPhotoRepository=PendingPhotoRepository(context,db)
 ) {
     private val jobs = db.captureJobs()
     val queue = PersistentCaptureQueue(context, jobs, ::process)
@@ -28,9 +29,16 @@ class KeeperCaptureController(
             .put("note", note ?: JSONObject.NULL).toString())
     }
 
+    fun submitPending(source:File) {
+        queue.submit(source,JSONObject().put("id",UUID.randomUUID().toString()).put("mode","pending").toString())
+    }
     private suspend fun process(job: CaptureJob) {
         if (jobs.get(job.sequence) == null) return
         val json = JSONObject(job.payload)
+        if(json.optString("mode")=="pending") {
+            pending.process(job,json.getString("id"))
+            return
+        }
         val originalAccount = json.getString("account")
         val originalCode = json.getString("branch")
         val key = KeeperBranchIdentity.canonical(originalAccount,originalCode)

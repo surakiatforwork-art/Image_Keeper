@@ -55,6 +55,7 @@ class BranchListViewModel(
     private val searchText = MutableStateFlow(
         savedStateHandle["search_text"] ?: browsePreferences.getString("search_text", "").orEmpty()
     )
+    val dashboardSearchText: StateFlow<String> = searchText
     private val initialAccounts: Set<String> =
         (savedStateHandle.get<ArrayList<String>>("account_filters")?.toSet()
             ?: browsePreferences.getStringSet("account_filters", null)?.toSet()

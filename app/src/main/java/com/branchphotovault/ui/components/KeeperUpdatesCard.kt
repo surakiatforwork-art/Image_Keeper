@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,8 +55,12 @@ fun KeeperUpdatesCard(modifier: Modifier = Modifier) {
     LaunchedEffect(state) { state.restore() }
     val enabled = !state.busy && !state.checkingFile && !state.installing
     val scheme = MaterialTheme.colorScheme
-    GlassCard(modifier) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp),
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val forceOpen=state.busy||state.checkingFile||state.installing||state.downloading
+    CompactSettingsHeader("เกี่ยวกับแอป / อัปเดต","Image Keeper "+BuildConfig.VERSION_NAME,Icons.Outlined.SystemUpdate,
+        expanded||forceOpen,{expanded=!expanded},enabled=!forceOpen)
+    if(expanded||forceOpen) GlassCard(modifier) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Outlined.SystemUpdate, contentDescription = null,

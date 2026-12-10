@@ -6,14 +6,15 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [BranchEntity::class, PhotoEntity::class, com.phantom.camera.core.CaptureJob::class],
-    version = 4,
+    entities = [BranchEntity::class, PhotoEntity::class, com.phantom.camera.core.CaptureJob::class, PendingPhoto::class],
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun branchDao(): BranchDao
     abstract fun photoDao(): PhotoDao
+    abstract fun pendingPhotos(): PendingPhotoDao
     abstract fun captureJobs(): com.phantom.camera.core.CaptureJobDao
 
     companion object {
@@ -31,13 +32,18 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) = BranchIdentityMigration.migrate(database)
         }
 
+        internal val MIGRATION_4_5 = object : androidx.room.migration.Migration(4,5) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS pending_photos (id TEXT NOT NULL PRIMARY KEY, mainPath TEXT NOT NULL, thumbPath TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+            }
+        }
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context,
                     AppDatabase::class.java,
                     "branch_photo_vault.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,MIGRATION_4_5).build().also { INSTANCE = it }
             }
         }
     }

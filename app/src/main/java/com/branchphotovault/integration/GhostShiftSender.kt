@@ -9,7 +9,7 @@ import java.io.File
 
 object GhostShiftSender {
     private const val GHOST_SHIFT_PACKAGE = "com.phantom.ghostshift"
-    private const val AUTHORITY = "com.branchphotovault.ghostshiftshare"
+
 
     const val EXTRA_REMARKS = "com.phantom.ghostshift.EXTRA_REMARKS"
 
@@ -17,7 +17,7 @@ object GhostShiftSender {
         if (photos.isEmpty()) return false
         val uris = ArrayList(photos.mapNotNull { photo ->
             File(photo.localMainPath).takeIf(File::exists)?.let { file ->
-                FileProvider.getUriForFile(context, AUTHORITY, file)
+                FileProvider.getUriForFile(context, context.packageName+".ghostshiftshare", file)
             }
         })
         if (uris.size != photos.size) return false

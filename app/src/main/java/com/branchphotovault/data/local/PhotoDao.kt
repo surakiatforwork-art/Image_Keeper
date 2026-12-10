@@ -15,6 +15,9 @@ interface PhotoDao {
     @Query("SELECT COUNT(*) FROM photos")
     fun observePhotoCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM photos WHERE createdAt < :cutoff")
+    fun observeExpiredCount(cutoff:Long): Flow<Int>
+
     @Query("SELECT * FROM photos ORDER BY createdAt, id")
     suspend fun getAllForTransfer(): List<PhotoEntity>
 

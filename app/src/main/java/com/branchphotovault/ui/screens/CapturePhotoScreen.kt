@@ -62,7 +62,8 @@ fun CapturePhotoScreen(
     account: String,
     branchCode: String,
     onBack: () -> Unit,
-    onCaptured: (tempPath: String, mirrorHorizontally: Boolean) -> Unit
+    onCaptured: (tempPath: String, mirrorHorizontally: Boolean) -> Unit,
+    continuous:Boolean=false
 ) {
     val context = LocalContext.current
     val container = LocalAppContainer.current
@@ -95,7 +96,8 @@ fun CapturePhotoScreen(
             persistLens = { container.settingsRepository.setLastCameraLensFacing(it) },
             createTempFile = { container.photoRepository.createTempCaptureFile(account, branchCode) },
             onImageCaptured = { uri, mirror -> uri.path?.let { onCaptured(it, mirror) } },
-            onClose = onBack
+            onClose = onBack,
+            continuous=continuous
         )
     } else if (permission) {
         BackHandler(onBack = onBack)
@@ -122,7 +124,8 @@ private fun KeeperCamera(
     persistLens: suspend (Int) -> Unit,
     createTempFile: () -> File,
     onImageCaptured: (Uri, Boolean) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    continuous:Boolean=false
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -161,6 +164,7 @@ private fun KeeperCamera(
     var closing by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
     var capturedResult by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
+    var sessionCount by remember { mutableIntStateOf(0) }
     val screenMotion = remember { Animatable(0f) }
     val lensCover = remember { Animatable(1f) }
     val shutterFlash = remember { Animatable(0f) }
@@ -364,8 +368,9 @@ private fun KeeperCamera(
             executor = ContextCompat.getMainExecutor(context),
             onImageCaptured = { uri, mirror ->
                 android.util.Log.i("PhantomCameraCore", "camera jpegMs=${(System.nanoTime()-shutterStart)/1_000_000}")
-                capturedResult = uri to mirror
                 latestCapture(uri, mirror)
+                if(continuous) { sessionCount++;captureLocked=false }
+                else capturedResult = uri to mirror
             },
             onError = {
                 captureLocked = false
@@ -400,7 +405,7 @@ private fun KeeperCamera(
             IconButton(onClick = { closing = true }, enabled = !captureLocked && !closing) {
                 Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
             }
-            Text("3:4", color = Color.White.copy(alpha = .75f),
+            Text(if(continuous) "รอจัดเก็บ · +"+sessionCount else "3:4", color = Color.White.copy(alpha = .75f),
                 style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.size(48.dp))
         }

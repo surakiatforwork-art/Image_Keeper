@@ -1,6 +1,14 @@
 package com.branchphotovault.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,6 +31,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.branchphotovault.data.model.BranchListItem
 
 /** Photo folder rows matching the approved light/dark gallery mockup. */
@@ -43,98 +52,93 @@ fun BranchListItemCard(
         "TOPS","TOPS DAILY" -> Color(0xFFD84146)
         else -> Color(0xFF6652CA)
     }
-    val shape = RoundedCornerShape(16.dp)
-    val fill = if (dark)
-        Brush.horizontalGradient(listOf(Color(0xFF2B2A5C), Color(0xFF24234B)))
-    else Brush.horizontalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF7F5FF)))
-    val outline = if (dark) Color(0xFF5D568D) else Color(0xFFD8CEF9)
+    val shape = RoundedCornerShape(12.dp)
+    val interaction=remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed).965f else 1f,spring(dampingRatio=.75f,stiffness=500f),label="branchPress")
     Row(
         modifier = modifier.fillMaxWidth()
-            .shadow(if (dark) 6.dp else 8.dp, shape, clip = false)
+            .graphicsLayer{scaleX=scale;scaleY=scale}
             .clip(shape)
-            .background(fill)
-            .border(1.dp, outline, shape)
-            .clickable(onClick=onClick)
-            .padding(horizontal=10.dp, vertical=9.dp),
+            .background(colors.surface)
+            .border(.7.dp,colors.outlineVariant,shape)
+            .clickable(interactionSource=interaction,indication=ripple(),onClick=onClick)
+            .padding(horizontal=8.dp, vertical=6.dp),
         verticalAlignment=Alignment.CenterVertically,
-        horizontalArrangement=Arrangement.spacedBy(13.dp)
+        horizontalArrangement=Arrangement.spacedBy(8.dp)
     ) {
-        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(4.dp)).background(accent))
-        val iconShape=RoundedCornerShape(12.dp)
-        Box(
-            modifier=Modifier.size(45.dp).clip(iconShape)
-                .background(Brush.linearGradient(
-                    if(dark) listOf(Color(0xFF8868EE),Color(0xFF432897))
-                    else listOf(Color(0xFFDCD9FF),Color(0xFFEEEAFF))
-                )),
-            contentAlignment=Alignment.Center
-        ) {
-            Box(
-                modifier=Modifier.size(43.dp).clip(RoundedCornerShape(12.dp))
-                    .background(Brush.linearGradient(
-                        listOf(accent,accent.copy(alpha=.85f))
-                    )),
-                contentAlignment=Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.Folder,
-                    contentDescription=null,
-                    tint=Color.White,
-                    modifier=Modifier.size(29.dp)
-                )
-            }
-        }
+        BranchAvatar(branch.account,branch.branchCode,Modifier.size(44.dp))
         Column(
             modifier=Modifier.weight(1f),
-            verticalArrangement=Arrangement.spacedBy(4.dp)
+            verticalArrangement=Arrangement.spacedBy(0.dp)
         ) {
             Text(
-                branch.shopName,
-                style=MaterialTheme.typography.titleMedium,
-                fontWeight=FontWeight.SemiBold,
-                color=colors.onSurface,
-                maxLines=1,
-                overflow=TextOverflow.Ellipsis
+                branch.branchCode,
+                style=MaterialTheme.typography.titleMedium.copy(lineHeight=20.sp,fontSize=17.sp),
+                fontWeight=FontWeight.Bold,
+                color=colors.primary,
+                maxLines=1,overflow=TextOverflow.Ellipsis
             )
             Text(
-                branch.account+" · "+branch.branchCode,
-                style=MaterialTheme.typography.bodyMedium,
-                color=colors.onSurfaceVariant,
-                maxLines=1,
-                overflow=TextOverflow.Ellipsis
+                branch.shopName,
+                style=MaterialTheme.typography.titleSmall.copy(lineHeight=19.sp),
+                fontWeight=FontWeight.SemiBold,
+                color=colors.onSurface,
+                maxLines=1,overflow=TextOverflow.Ellipsis
             )
-            Row(
-                verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Outlined.PhotoLibrary,
-                    contentDescription=null,
-                    tint=if(dark) Color(0xFFC2A6FF) else colors.primary,
-                    modifier=Modifier.size(17.dp))
-                Text(
-                    branch.photoCount.toString()+" รูป",
-                    style=MaterialTheme.typography.bodySmall,
-                    color=colors.onSurfaceVariant
-                )
-                branch.latestPhotoAt?.let { at ->
-                    Text(android.text.format.DateFormat.getDateFormat(androidx.compose.ui.platform.LocalContext.current).format(java.util.Date(at)),
-                        style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=1)
-                }
+            Text(branch.account+" · "+branch.photoCount+" รูป",
+                style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            branch.latestPhotoAt?.let { at ->
+                val context=androidx.compose.ui.platform.LocalContext.current
+                val date=remember(at,context){android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(at))}
+                Text(date,style=MaterialTheme.typography.labelSmall.copy(lineHeight=14.sp),color=colors.onSurfaceVariant,maxLines=1)
             }
         }
-        if(branch.latestThumbPath!=null && branch.photoCount>0) {
-            Box(Modifier.size(56.dp),contentAlignment=Alignment.Center) {
-                Box(Modifier.size(48.dp).offset(x=4.dp,y=(-4).dp).clip(RoundedCornerShape(8.dp)).background(colors.primaryContainer))
-                coil.compose.AsyncImage(model=java.io.File(branch.latestThumbPath),contentDescription="ภาพล่าสุด",
-                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier=Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick=onPreview ?: onClick))
-            }
+        if(branch.photoCount>0 && branch.latestThumbPath!=null) {
+            BranchPhotoStack(branch,onPreview?:onClick)
         }
         Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription="เปิดสาขา",
             tint=colors.onSurfaceVariant,
-            modifier=Modifier.size(26.dp)
+            modifier=Modifier.size(20.dp)
         )
+    }
+}
+
+/** Real, bounded thumbnails; stable per-branch random angles never change on recomposition. */
+@Composable
+private fun BranchPhotoStack(branch:BranchListItem,onClick:()->Unit) {
+    val colors=MaterialTheme.colorScheme
+    val seed=(branch.account+"|"+branch.branchCode).hashCode()
+    val paths=remember(branch.previewThumbPaths,branch.latestThumbPath,seed) {
+        val available=(branch.previewThumbPaths.orEmpty().lineSequence().filter{it.isNotBlank()}.toList()+listOfNotNull(branch.latestThumbPath)).distinct()
+        available.take(3+kotlin.random.Random(seed).nextInt(3))
+    }
+    val poses=remember(seed,paths.size) {
+        val random=kotlin.random.Random(seed)
+        paths.indices.reversed().map { index->
+            val side=if(index%2==0)1 else -1
+            val tilt=if(index==0)random.nextInt(-4,5).toFloat() else side*(9+index*3+random.nextInt(0,5)).toFloat()
+            val x=if(index==0)0 else side*(4+index*2)
+            Triple(index,tilt,x)
+        }
+    }
+    Box(Modifier.size(width=80.dp,height=65.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick=onClick),contentAlignment=Alignment.Center) {
+        poses.forEach { (index,tilt,x) ->
+            val shape=RoundedCornerShape(5.dp)
+            val path=paths[index]
+            val context=androidx.compose.ui.platform.LocalContext.current
+            val request=remember(path) { coil.request.ImageRequest.Builder(context).data(java.io.File(path)).crossfade(false).build() }
+            Box(Modifier.offset(x=x.dp,y=(if(index==0)3 else -index*2).dp)
+                .size(width=42.dp,height=49.dp)
+                .graphicsLayer{rotationZ=tilt}
+                .clip(shape).background(Color.White).border(.7.dp,colors.outlineVariant,shape).padding(2.dp)) {
+                coil.compose.AsyncImage(request,contentDescription=if(index==0)"ภาพตัวอย่างสาขา "+paths.size+" ภาพ" else null,
+                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier=Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)))
+            }
+        }
     }
 }

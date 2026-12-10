@@ -1,5 +1,14 @@
 package com.branchphotovault.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,7 +22,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.outlined.EventBusy
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.border
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.branchphotovault.data.model.BranchListItem
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,104 +61,75 @@ import com.branchphotovault.ui.components.GlassToolbar
 import kotlinx.coroutines.launch
 import java.io.File
 
+internal val LocalPreviousDashboardTab=staticCompositionLocalOf { "" }
+
 @Composable
 internal fun DashboardNavigation(selected:String,onTab:(String)->Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF21194B)).navigationBarsPadding().padding(5.dp),
-        horizontalArrangement=Arrangement.SpaceEvenly) {
-        val labels=listOf("สาขา","รูปภาพ","ซิงก์","ตั้งค่า")
-        val routes=listOf("branch_list","all_photos","sync","settings")
-        val icons=listOf(Icons.Outlined.Storefront,Icons.Outlined.PhotoLibrary,Icons.Rounded.Refresh,Icons.Rounded.Settings)
-        routes.forEachIndexed { i,route ->
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                .background(if(selected==route)Color(0xFF7545CE) else Color.Transparent)
-                .clickable { onTab(route) }.padding(vertical=8.dp),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                Icon(icons[i],contentDescription=labels[i],tint=Color.White,modifier=Modifier.size(23.dp))
-                Text(labels[i],color=Color.White,style=MaterialTheme.typography.labelMedium)
-            }
-        }
-    }
-}
-@Composable
-internal fun DashboardSummary(photos:Int,branches:Int,last:Long?,syncing:Boolean,onTab:(String)->Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF38216F)).padding(horizontal=12.dp,vertical=8.dp),
-        horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        val values=listOf(photos.toString(),branches.toString(),if(syncing)"กำลังซิงก์" else if(last==null)"ยังไม่ซิงก์" else "เคยซิงก์")
-        val labels=listOf("รูปภาพทั้งหมด","สาขาทั้งหมด","รายการสาขา")
-        val routes=listOf("all_photos","branch_list","sync")
-        val colors=listOf(Color(0xFF6636B8),Color(0xFF434EA8),Color(0xFF246675))
-        values.forEachIndexed { i,v ->
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(colors[i])
-                .clickable { onTab(routes[i]) }.padding(9.dp)) {
-                Text(v,color=Color.White,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(labels[i],color=Color.White,style=MaterialTheme.typography.labelSmall,maxLines=1)
-            }
-        }
-    }
-}
-@Composable
-internal fun DashboardAllPhotos(onTab:(String)->Unit,onPhoto:(String,String,String)->Unit,onBranch:(String,String)->Unit) {
-    val container=LocalAppContainer.current
-    val photos by container.allPhotos.collectAsStateWithLifecycle(initialValue=emptyList())
-    var query by rememberSaveable { mutableStateOf("") }
-    var monthOnly by rememberSaveable { mutableStateOf(false) }
-    var account by rememberSaveable { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected=photos.firstOrNull { it.id==selectedId }
-    if(selected!=null) {
-        AlertDialog(onDismissRequest={selectedId=null},title={Text(selected.shopName)},text={
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                AsyncImage(File(selected.localThumbPath),contentDescription=selected.shopName,contentScale=ContentScale.Fit,
-                    modifier=Modifier.fillMaxWidth().heightIn(max=280.dp))
-                Text(selected.account+" · "+selected.branchCode)
-                Text(android.text.format.DateFormat.getMediumDateFormat(androidx.compose.ui.platform.LocalContext.current).format(java.util.Date(selected.createdAt)))
-            }
-        },confirmButton={TextButton(onClick={selectedId=null;onPhoto(selected.account,selected.branchCode,selected.id)}) { Text("ดูภาพ / จัดการ") }},
-            dismissButton={TextButton(onClick={selectedId=null;onBranch(selected.account,selected.branchCode)}) { Text("เปิดร้าน") }})
-    }
-    val month=remember { java.text.SimpleDateFormat("yyyy-MM",java.util.Locale.US).format(java.util.Date()) }
-    val visible=remember(photos,query,monthOnly,month,account) {
-        val tokens=query.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
-        photos.filter { p ->
-            (account.isEmpty() || p.account==account) && (!monthOnly || p.monthKey==month) && tokens.all { t ->
-                listOf(p.account,p.branchCode,p.shopName,p.tag.orEmpty(),p.note.orEmpty(),
-                    if(p.account=="7-ELEVEN") p.branchCode.trimStart('0') else p.branchCode)
-                    .any { it.contains(t,ignoreCase=true) }
-            }
-        }
-    }
-    GlassScaffold(topBar={Column {
-        GlassToolbar(title={Text("รูปภาพทั้งหมด")})
-        Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Box {
-                FilterChip(account.isNotEmpty(),{menu=true},label={Text(if(account.isEmpty())"Account" else account,maxLines=1)})
-                DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                    DropdownMenuItem(text={Text("ทุก Account")},onClick={account="";menu=false})
-                    com.branchphotovault.ui.viewmodel.AddBranchViewModel.ACCOUNTS.forEach { a ->
-                        DropdownMenuItem(text={Text(a)},onClick={account=a;menu=false})
+    if(LocalDashboardEmbedded.current) return
+    val pending by LocalAppContainer.current.pendingRepository.count.collectAsStateWithLifecycle(initialValue=0)
+    val labels=remember{listOf("สาขา","รูปภาพ","รอจัดเก็บ","ตั้งค่า")}
+    val routes=remember{listOf("branch_list","all_photos","pending","settings")}
+    val icons=remember{listOf(Icons.Outlined.Storefront,Icons.Outlined.PhotoLibrary,Icons.Rounded.Inbox,Icons.Rounded.Settings)}
+    val scheme=MaterialTheme.colorScheme
+    Surface(color=scheme.surface) {
+        Column(Modifier.navigationBarsPadding()){
+            HorizontalDivider(color=scheme.outlineVariant)
+            BoxWithConstraints(Modifier.fillMaxWidth().height(60.dp).padding(horizontal=4.dp)) {
+                val cell=maxWidth/4
+                val index=routes.indexOf(selected).coerceAtLeast(0)
+                val offset by animateDpAsState(cell*index+(cell-54.dp)/2,spring(dampingRatio=.78f,stiffness=340f),label="navIndicator")
+                Box(Modifier.offset(x=offset,y=5.dp).size(54.dp,32.dp).clip(RoundedCornerShape(16.dp)).background(scheme.primaryContainer))
+                Row(Modifier.fillMaxSize()){
+                    routes.forEachIndexed { i,route ->
+                        val interaction=remember{MutableInteractionSource()}
+                        val pressed by interaction.collectIsPressedAsState()
+                        val scale by animateFloatAsState(if(pressed).82f else if(index==i)1.08f else 1f,spring(dampingRatio=.65f,stiffness=400f),label="navPress")
+                        val tint by animateColorAsState(if(index==i)scheme.primary else scheme.onSurfaceVariant,tween(220),label="navTint")
+                        Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                            .clickable(interactionSource=interaction,indication=ripple(),role=Role.Tab){onTab(route)}
+                            .padding(top=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                            BadgedBox(badge={if(i==2&&pending>0)Badge{Text(pending.toString())}}){
+                                Icon(icons[i],contentDescription=labels[i],tint=tint,modifier=Modifier.size(24.dp).graphicsLayer{scaleX=scale;scaleY=scale})
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(labels[i],color=tint,style=MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
-            FilterChip(!monthOnly,{monthOnly=false},label={Text("ทั้งหมด")})
-            FilterChip(monthOnly,{monthOnly=true},label={Text("เดือนนี้")})
-            Text("${visible.size} รูป",Modifier.align(Alignment.CenterVertically))
         }
-    }},bottomBar={Column(Modifier.imePadding()) {
-        GlassSearchBar(query,{query=it},Modifier.fillMaxWidth().padding(12.dp))
-        DashboardNavigation("all_photos",onTab)
-    }}) { padding ->
-        LazyVerticalGrid(columns=GridCells.Adaptive(110.dp),modifier=Modifier.fillMaxSize().padding(padding),
-            contentPadding=PaddingValues(10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
-            items(visible,key={it.id}) { p ->
-                Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
-                    .clickable { selectedId=p.id }) {
-                    AsyncImage(File(p.localThumbPath),contentDescription=p.shopName,contentScale=ContentScale.Crop,
-                        modifier=Modifier.fillMaxWidth().aspectRatio(1f))
-                    Text(p.account+" "+p.branchCode,Modifier.padding(5.dp),style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-            }
+    }
+}
+@Composable
+internal fun DashboardSummary(photos:Int,branches:Int,expired:Int?,syncing:Boolean,onTab:(String)->Unit,onExpired:()->Unit) {
+    val dark=MaterialTheme.colorScheme.background.luminance()<.35f
+    val scheme=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),
+        horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+        CompactSummaryTile("รูปภาพ",photos.toString(),Icons.Outlined.PhotoLibrary,
+            if(dark)Color(0xFF3B2855) else Color(0xFFF0E3FF),
+            if(dark)Color(0xFFDCC6FF) else Color(0xFF6532B0),Modifier.weight(1f),{onTab("all_photos")})
+        CompactSummaryTile("สาขา",branches.toString(),Icons.Outlined.Storefront,
+            if(dark)Color(0xFF253550) else Color(0xFFE5EDFF),
+            if(dark)Color(0xFFC3D5FF) else Color(0xFF315C9A),Modifier.weight(1f),null)
+        val hasExpired=(expired?:0)>0
+        CompactSummaryTile("ภาพหมดอายุ",expired?.toString()?:"–",Icons.Outlined.EventBusy,
+            if(hasExpired)scheme.errorContainer else if(dark)Color(0xFF432D30) else Color(0xFFFFEEE2),
+            if(hasExpired)scheme.onErrorContainer else if(dark)Color(0xFFFFCCB9) else Color(0xFF9D4B32),
+            Modifier.weight(1f),onExpired)
+    }
+    if(syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+@Composable
+private fun CompactSummaryTile(label:String,count:String,icon:ImageVector,fill:Color,ink:Color,modifier:Modifier,onClick:(()->Unit)?) {
+    val shape=RoundedCornerShape(10.dp)
+    Column(modifier.clip(shape).background(fill).then(if(onClick!=null)Modifier.clickable(onClick=onClick) else Modifier)
+        .padding(horizontal=8.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            Icon(icon,null,tint=ink,modifier=Modifier.size(16.dp))
+            Text(label,style=MaterialTheme.typography.labelSmall,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
+        Text(count,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=ink,maxLines=1)
     }
 }
 @Composable
@@ -168,20 +166,78 @@ internal fun DashboardSync(onTab:(String)->Unit) {
         }
     }
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DashboardBranchPicker(onDismiss:()->Unit,onPick:(String,String)->Unit) {
+internal fun DashboardBranchPicker(photoCount:Int,onDismiss:()->Unit,onPick:(String,String)->Unit) {
     val repo=LocalAppContainer.current.branchRepository
-    var query by remember { mutableStateOf("") }
+    val scheme=MaterialTheme.colorScheme
+    val keyboard=LocalSoftwareKeyboardController.current
+    val focus=LocalFocusManager.current
+    val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
+    var query by rememberSaveable { mutableStateOf("") }
+    var chosen by remember { mutableStateOf<BranchListItem?>(null) }
     val flow=remember(query) { repo.observeBranches(query,null,BranchSortOption.ACCOUNT) }
     val rows by flow.collectAsStateWithLifecycle(initialValue=emptyList())
-    AlertDialog(onDismissRequest=onDismiss,title={Text("เลือกร้านที่จะถ่ายภาพ")},text={
-        Column {
-            GlassSearchBar(query,{query=it},Modifier.fillMaxWidth())
-            LazyColumn(Modifier.heightIn(max=300.dp)) { items(rows.take(100),key={it.account+"|"+it.branchCode}) { b ->
-                Column(Modifier.fillMaxWidth().clickable { onPick(b.account,b.branchCode) }.padding(10.dp)) {
-                    Text(b.shopName);Text(b.account+" · "+b.branchCode,style=MaterialTheme.typography.labelSmall)
+    val listState=rememberLazyListState()
+    LaunchedEffect(query){listState.scrollToItem(0)}
+    ModalBottomSheet(onDismissRequest=onDismiss,sheetState=sheet,
+        containerColor=scheme.surface,contentColor=scheme.onSurface,
+        shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().padding(horizontal=18.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text("เลือกสาขา",style=MaterialTheme.typography.headlineSmall)
+                    Text("จัดเก็บ "+photoCount+" ภาพเข้าสาขาที่เลือก",style=MaterialTheme.typography.bodyMedium,color=scheme.onSurfaceVariant)
                 }
-            } }
+                IconButton(onClick=onDismiss){Icon(Icons.Rounded.Close,"ปิด")}
+            }
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),
+                singleLine=true,shape=RoundedCornerShape(14.dp),
+                placeholder={Text("ชื่อร้าน / รหัสสาขา / Account")},
+                leadingIcon={Icon(Icons.Rounded.Search,null)},
+                trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Icon(Icons.Rounded.Close,"ล้างคำค้นหา")}},
+                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                keyboardActions=KeyboardActions(onSearch={keyboard?.hide();focus.clearFocus()}))
+            Spacer(Modifier.height(10.dp))
+            Text(if(query.isBlank())"รายการสาขา" else "ผลการค้นหา · "+rows.size+" สาขา",
+                style=MaterialTheme.typography.labelLarge,color=scheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            if(rows.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                Text(if(query.isBlank())"ยังไม่มีสาขา" else "ไม่พบสาขาที่ตรงกับคำค้นหา",color=scheme.onSurfaceVariant)
+            } else LazyColumn(Modifier.weight(1f),state=listState,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                items(rows,key={it.account+"|"+it.branchCode}){ b ->
+                    val selected=chosen?.let{it.account==b.account&&it.branchCode==b.branchCode}==true
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .background(if(selected)scheme.primaryContainer else scheme.surface)
+                        .selectable(selected=selected,role=Role.RadioButton,onClick={
+                            chosen=b;keyboard?.hide();focus.clearFocus()
+                        }).padding(horizontal=10.dp,vertical=12.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(scheme.surfaceVariant),contentAlignment=Alignment.Center){
+                            Icon(Icons.Rounded.Folder,null,tint=if(selected)scheme.primary else scheme.onSurfaceVariant)
+                        }
+                        Column(Modifier.weight(1f)){
+                            Text(b.shopName,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(b.account+" · "+b.branchCode,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+                        }
+                        if(selected)Icon(Icons.Rounded.CheckCircle,"สาขาที่เลือก",tint=scheme.primary)
+                        else RadioButton(selected=false,onClick=null)
+                    }
+                }
+            }
+            HorizontalDivider(color=scheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+            val target=chosen
+            Text(if(target==null)"แตะสาขาที่ต้องการจัดเก็บ" else "ปลายทาง: "+target.shopName,
+                style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(target!=null)Text(target.account+" · "+target.branchCode,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Button(enabled=target!=null&&photoCount>0,onClick={target?.let{onPick(it.account,it.branchCode)}},
+                modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(12.dp)){
+                Icon(Icons.Rounded.Folder,null);Spacer(Modifier.width(8.dp));Text("จัดเก็บ "+photoCount+" ภาพ")
+            }
+            Spacer(Modifier.height(12.dp))
         }
-    },confirmButton={TextButton(onClick=onDismiss){Text("ยกเลิก")}})
+    }
 }

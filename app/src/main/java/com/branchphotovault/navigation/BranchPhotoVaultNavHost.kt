@@ -1,12 +1,48 @@
 package com.branchphotovault.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.branchphotovault.ui.screens.DashboardAllPhotos
+import com.branchphotovault.ui.screens.GalleryRibbonHeader
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.luminance
 import com.branchphotovault.ui.screens.DashboardSync
+import com.branchphotovault.ui.screens.LocalDashboardEmbedded
+import com.branchphotovault.ui.screens.LocalDashboardPageActive
+import com.branchphotovault.ui.screens.LocalDashboardGuard
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import com.branchphotovault.ui.components.SharedCaptureFab
+import com.branchphotovault.ui.components.SharedDashboardSearch
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.CompositionLocalProvider
+import com.branchphotovault.ui.screens.PendingScreen
 import com.branchphotovault.ui.screens.DashboardNavigation
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -31,6 +67,7 @@ import com.branchphotovault.ui.viewmodel.BranchPreviewViewModel
 import com.branchphotovault.ui.viewmodel.PhotoViewerViewModel
 import com.branchphotovault.ui.viewmodel.SettingsViewModel
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> Unit = {}) {
     val navController = rememberNavController()
@@ -40,19 +77,32 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
 
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    val tabs=remember{listOf("branch_list","all_photos","pending","settings")}
+    val pager=rememberPagerState(initialPage=0){tabs.size}
+    val scope=rememberCoroutineScope()
+    val focus=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    val imeVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val guards=remember { mutableStateMapOf<Any,Boolean>() }
+    val registerGuard=remember { { token:Any, blocked:Boolean ->
+        if(blocked)guards[token]=true else guards.remove(token)
+        Unit
+    } }
+    val locked=guards.isNotEmpty()
+    var expiredRequest by rememberSaveable { mutableIntStateOf(0) }
     var linkMessage by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     // Do not interrupt a camera, import, viewer or active branch with an external request.
     LaunchedEffect(incomingLink,route) {
         val raw = incomingLink ?: return@LaunchedEffect
         if (route == null) return@LaunchedEffect
-        if (route != Destination.BranchList.route) {
+        if (route != Destination.BranchList.route || pager.settledPage!=0 || pager.isScrollInProgress || locked) {
             linkMessage = "กลับไปหน้าสาขาก่อน แล้วเปิดลิงก์อีกครั้ง เพื่อไม่รบกวนงานที่กำลังทำ"
             onLinkConsumed()
             return@LaunchedEffect
         }
         val request = com.branchphotovault.integration.StoreContextLink.parse(raw)
         val branch = request?.let { container.photoRepository.getBranch(it.key.account,it.key.branchCode) }
-        if (navController.currentDestination?.route != Destination.BranchList.route) return@LaunchedEffect
+        if (navController.currentDestination?.route != Destination.BranchList.route || pager.settledPage!=0 || pager.isScrollInProgress || guards.isNotEmpty()) { onLinkConsumed();return@LaunchedEffect }
         if (branch == null) {
             linkMessage = "ไม่พบสาขาที่ตรงกับลิงก์ กรุณาตรวจสอบรหัสหรือรีเฟรชรายการสาขา"
         } else {
@@ -69,13 +119,11 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
             confirmButton={androidx.compose.material3.TextButton(onClick={linkMessage=null;onLinkConsumed()}) { androidx.compose.material3.Text("ตกลง") }})
     }
     fun selectTab(target:String) {
-        if (route==target) return
+        val index=tabs.indexOf(target)
+        if(index<0 || guards.isNotEmpty() || navController.currentDestination?.route!=Destination.BranchList.route)return
+        focus.clearFocus();keyboard?.hide()
         workSession.clearBranch()
-        navController.navigate(target) {
-            popUpTo(Destination.BranchList.route) { saveState=true }
-            launchSingleTop=true
-            restoreState=true
-        }
+        scope.launch { pager.animateScrollToPage(index,animationSpec=tween(330)) }
     }
 
     // The NavController itself keeps the ordinary task-switching back stack.
@@ -84,7 +132,7 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
     LaunchedEffect(navController) {
         if (incomingLink != null) return@LaunchedEffect
         val savedBranch = workSession.lastBranch() ?: return@LaunchedEffect
-        if (navController.currentDestination?.route == Destination.BranchList.route) {
+        if (navController.currentDestination?.route == Destination.BranchList.route && pager.settledPage==0) {
             navController.navigate(
                 Destination.BranchPreview.createRoute(savedBranch.first, savedBranch.second)
             ) { launchSingleTop = true }
@@ -93,32 +141,73 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
 
     NavHost(
         navController = navController,
-        startDestination = Destination.BranchList.route
+        startDestination = Destination.BranchList.route,
+        enterTransition={ fadeIn(tween(260))+slideInHorizontally(tween(300)){it/10} },
+        exitTransition={ fadeOut(tween(200))+slideOutHorizontally(tween(260)){-it/14} },
+        popEnterTransition={ fadeIn(tween(260))+slideInHorizontally(tween(300)){-it/10} },
+        popExitTransition={ fadeOut(tween(200))+slideOutHorizontally(tween(260)){it/14} }
     ) {
         composable(Destination.BranchList.route) {
-            val viewModel: BranchListViewModel = viewModel(
-                factory = BranchListViewModel.provideFactory(
-                    branchRepository = container.branchRepository,
-                    settingsRepository = container.settingsRepository,
-                    context = context.applicationContext
+            val branches:BranchListViewModel=viewModel(factory=BranchListViewModel.provideFactory(
+                branchRepository=container.branchRepository,settingsRepository=container.settingsRepository,
+                context=context.applicationContext))
+            val settings:SettingsViewModel=viewModel(factory=SettingsViewModel.provideFactory(
+                settingsRepository=container.settingsRepository,photoRepository=container.photoRepository,
+                branchRepository=container.branchRepository))
+            val branchQuery by branches.dashboardSearchText.collectAsStateWithLifecycle()
+            val headerState by branches.uiState.collectAsStateWithLifecycle()
+            var galleryQuery by rememberSaveable { mutableStateOf("") }
+            val activePage=pager.currentPage
+            var lastSearchPage by rememberSaveable { mutableIntStateOf(0) }
+            SideEffect { if(activePage<=1)lastSearchPage=activePage }
+            val searchPage=if(activePage<=1)activePage else lastSearchPage
+            val searchVisible=activePage<=1&&!locked
+            val fabVisible=activePage<=2&&!locked&&!imeVisible
+            BackHandler(enabled=pager.settledPage!=0&&!locked&&!imeVisible){selectTab("branch_list")}
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)).statusBarsPadding()) {
+                if(!imeVisible) GalleryRibbonHeader(
+                    dark=MaterialTheme.colorScheme.background.luminance()<.35f,
+                    syncing=headerState.isSyncing,onSync=branches::syncBranches,
+                    onSettings={selectTab("settings")},
+                    onAddBranch={if(!locked&&!pager.isScrollInProgress)navController.navigate(Destination.AddBranch.route)},
+                    enabled=!locked&&!pager.isScrollInProgress,lastSyncAt=headerState.lastSyncAt
                 )
-            )
-            BranchListScreen(
-                viewModel = viewModel,
-                onOpenSettings = { selectTab(Destination.Settings.route) },
-                onTab = ::selectTab,
-                onPreviewPhoto = { a,b,id -> navController.navigate(Destination.PhotoViewer.createRoute(a,b,id)) },
-                onQuickCapture = { a,b ->
-                    workSession.rememberBranch(a,b)
-                    navController.navigate(Destination.BranchPreview.createRoute(a,b))
-                    navController.currentBackStackEntry?.savedStateHandle?.set("quick_capture",true)
-                },
-                onAddBranch = { navController.navigate(Destination.AddBranch.route) },
-                onOpenBranch = { account, branchCode ->
-                    workSession.rememberBranch(account, branchCode)
-                    navController.navigate(Destination.BranchPreview.createRoute(account, branchCode))
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    HorizontalPager(state=pager,modifier=Modifier.fillMaxSize(),
+                        beyondViewportPageCount=1,userScrollEnabled=!locked&&!imeVisible,
+                        flingBehavior=PagerDefaults.flingBehavior(pager,pagerSnapDistance=PagerSnapDistance.atMost(1)),
+                        key={tabs[it]}) { page ->
+                        CompositionLocalProvider(LocalDashboardEmbedded provides true,
+                            LocalDashboardPageActive provides (pager.settledPage==page && route==Destination.BranchList.route),
+                            LocalDashboardGuard provides registerGuard) {
+                            when(page) {
+                                0 -> BranchListScreen(viewModel=branches,
+                                    onOpenSettings={selectTab("settings")},onTab=::selectTab,
+                                    onExpired={if(!locked){galleryQuery="";expiredRequest++;selectTab("all_photos")}},
+                                    onPreviewPhoto={a,b,id->navController.navigate(Destination.PhotoViewer.createRoute(a,b,id))},
+                                    onAddBranch={navController.navigate(Destination.AddBranch.route)},
+                                    onOpenBranch={a,b->workSession.rememberBranch(a,b);navController.navigate(Destination.BranchPreview.createRoute(a,b))})
+                                1 -> DashboardAllPhotos(query=galleryQuery,onPhoto={id->navController.navigate(Destination.GlobalPhoto.createRoute(id))},
+                                    expiredRequest=expiredRequest)
+                                2 -> PendingScreen()
+                                3 -> SettingsScreen(viewModel=settings,onBack={selectTab("branch_list")})
+                            }
+                        }
+                    }
+                    SharedCaptureFab(visible=fabVisible,onCapture={
+                        if(!pager.isScrollInProgress&&!locked&&navController.currentDestination?.route==Destination.BranchList.route)
+                            navController.navigate(Destination.PendingCamera.route)
+                    },modifier=Modifier.align(Alignment.BottomEnd).padding(end=12.dp,bottom=12.dp))
                 }
-            )
+                SharedDashboardSearch(visible=searchVisible,value=if(searchPage==0)branchQuery else galleryQuery,
+                    onValueChange={value->
+                        if(searchVisible) {
+                            if(searchPage==0)branches.updateSearch(value) else galleryQuery=value
+                        }
+                    },keyboardVisible=imeVisible)
+                if(!imeVisible) DashboardNavigation(tabs[activePage],::selectTab)
+            }
         }
 
         composable(Destination.AddBranch.route) {
@@ -251,29 +340,33 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
         }
 
         composable(Destination.AllPhotos.route) {
-            DashboardAllPhotos(onTab=::selectTab,onPhoto={ a,b,id ->
-                navController.navigate(Destination.PhotoViewer.createRoute(a,b,id))
-            },onBranch={a,b ->
-                workSession.rememberBranch(a,b)
-                navController.navigate(Destination.BranchPreview.createRoute(a,b))
-            })
+            LaunchedEffect(Unit){pager.scrollToPage(1);navController.popBackStack(Destination.BranchList.route,false)}
+        }
+        composable(Destination.GlobalPhoto.route,arguments=listOf(navArgument("photoId"){type=NavType.StringType})) { e ->
+            val id=e.arguments?.getString("photoId").orEmpty()
+            val vm:PhotoViewerViewModel=viewModel(factory=PhotoViewerViewModel.provideFactory(container.photoRepository,"","",id,global=true))
+            PhotoViewerScreen(vm,onBack={navController.popBackStack()})
+        }
+        composable(Destination.Pending.route) {
+            LaunchedEffect(Unit){pager.scrollToPage(2);navController.popBackStack(Destination.BranchList.route,false)}
+        }
+        composable(Destination.PendingCamera.route) {
+            CapturePhotoScreen(
+                account=com.branchphotovault.data.repository.PendingPhotoRepository.SOURCE_ACCOUNT,
+                branchCode=com.branchphotovault.data.repository.PendingPhotoRepository.SOURCE_CODE,
+                continuous=false,
+                onBack={
+                    navController.popBackStack()
+                    scope.launch { pager.scrollToPage(2) }
+                },
+                onCaptured={path,_->container.captureController.submitPending(java.io.File(path))}
+            )
         }
         composable(Destination.Sync.route) {
-            DashboardSync(onTab=::selectTab)
+            LaunchedEffect(Unit){pager.scrollToPage(0);navController.popBackStack(Destination.BranchList.route,false)}
         }
         composable(Destination.Settings.route) {
-            val viewModel: SettingsViewModel = viewModel(
-                factory = SettingsViewModel.provideFactory(
-                    settingsRepository = container.settingsRepository,
-                    photoRepository = container.photoRepository,
-                    branchRepository = container.branchRepository
-                )
-            )
-            SettingsScreen(
-                viewModel = viewModel,
-                onBack = { navController.popBackStack() },
-                bottomBar = { DashboardNavigation(Destination.Settings.route,::selectTab) }
-            )
+            LaunchedEffect(Unit){pager.scrollToPage(3);navController.popBackStack(Destination.BranchList.route,false)}
         }
     }
 }

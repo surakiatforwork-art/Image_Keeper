@@ -85,4 +85,23 @@ class BranchFiltersTest {
             assertEquals(listOf("new","tie"),codes(BranchSortOption.NEWEST_FIRST,true))
         } finally { db.close() }
     }
+    @Test fun previewStackIsBoundedAndNeverMixesAccounts()=runBlocking<Unit>{
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val db=Room.inMemoryDatabaseBuilder(context,AppDatabase::class.java).build()
+        try{
+            db.branchDao().upsert(BranchEntity("7-ELEVEN","00497","Shop A",null,null,null))
+            db.branchDao().upsert(BranchEntity("CJ MORE","00497","Shop B",null,null,null))
+            for(n in 1..8) db.photoDao().insert(PhotoEntity("a"+n,"7-ELEVEN","00497","Shop A",null,"main"+n,"thumb"+n,n.toLong(),"1970-01"))
+            db.photoDao().insert(PhotoEntity("b","CJ MORE","00497","Shop B",null,"otherMain","otherThumb",99L,"1970-01"))
+            val rows=db.branchDao().observeBranchListItems(BranchQueryBuilder.build("",null,BranchSortOption.ACCOUNT)).first()
+            val a=rows.first{it.account=="7-ELEVEN"}
+            val b=rows.first{it.account=="CJ MORE"}
+            assertEquals(listOf("thumb8","thumb7","thumb6","thumb5","thumb4"),a.previewThumbPaths?.lines())
+            assertEquals("a8",a.latestPhotoId)
+            assertEquals("otherThumb",b.previewThumbPaths)
+            assertEquals("b",b.latestPhotoId)
+            assertEquals(8,a.photoCount)
+        }finally{db.close()}
+    }
+
 }
