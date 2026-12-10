@@ -95,7 +95,9 @@ fun BranchPreviewScreen(
     capturedMirrorHorizontally: Boolean,
     onCapturedPathConsumed: () -> Unit,
     captureStatus: com.phantom.camera.core.CaptureQueueStatus = com.phantom.camera.core.CaptureQueueStatus(),
-    onRetryCaptures: () -> Unit = {}
+    onRetryCaptures: () -> Unit = {},
+    quickCapture: Boolean = false,
+    onQuickCaptureConsumed: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val galleryViewConfig by viewModel.galleryViewConfig.collectAsStateWithLifecycle()
@@ -156,6 +158,14 @@ fun BranchPreviewScreen(
         }
     }
 
+    LaunchedEffect(quickCapture,uiState.branch,uiState.isProcessing) {
+        if(quickCapture && uiState.branch!=null && !uiState.isProcessing) {
+            onQuickCaptureConsumed()
+            if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
+                onOpenCamera()
+            else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
     LaunchedEffect(uiState.message) {
         val message = uiState.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -296,7 +306,7 @@ fun BranchPreviewScreen(
                                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 }
                             },
-                            enabled = !uiState.isProcessing,
+                            enabled = !uiState.isProcessing && uiState.branch!=null,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = null)
@@ -393,6 +403,24 @@ fun BranchPreviewScreen(
                         }
                     }
 
+                    uiState.branch?.let { branch ->
+                        val link = com.branchphotovault.integration.StoreContextLink.create(branch.account,branch.branchCode)
+                        val latest=uiState.photos.maxOfOrNull { it.createdAt }
+                        GlassCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Text("ข้อมูลสาขา",style=MaterialTheme.typography.titleMedium)
+                                Text("Account: "+branch.account+" · "+branch.branchCode)
+                                Text("ภาพล่าสุด: "+(latest?.let { android.text.format.DateFormat.getMediumDateFormat(context).format(java.util.Date(it)) } ?: "ยังไม่มีภาพ"))
+                                TextButton(enabled=link!=null,onClick={
+                                    if (link!=null) {
+                                        val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Image Keeper",link))
+                                        coroutineScope.launch { snackbarHostState.showSnackbar("คัดลอกลิงก์สาขาแล้ว") }
+                                    }
+                                }) { Text("คัดลอก Deep Link") }
+                            }
+                        }
+                    }
                     com.phantom.camera.core.CaptureQueueIndicator(captureStatus, onRetryCaptures)
                     uiState.exportProgress?.let { exportProgress ->
                         ExportProgressCard(progress = exportProgress)

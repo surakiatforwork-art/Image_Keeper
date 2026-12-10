@@ -30,11 +30,20 @@ import com.branchphotovault.data.model.BranchListItem
 fun BranchListItemCard(
     branch: BranchListItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPreview: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .35f
-    val shape = RoundedCornerShape(21.dp)
+    val accent = when(branch.account) {
+        "7-ELEVEN" -> Color(0xFF00845A)
+        "CJ MORE" -> Color(0xFFDBAA13)
+        "LOTUS'S GO FRESH" -> Color(0xFF00A7A9)
+        "MINI BIG C" -> Color(0xFF76A921)
+        "TOPS","TOPS DAILY" -> Color(0xFFD84146)
+        else -> Color(0xFF6652CA)
+    }
+    val shape = RoundedCornerShape(16.dp)
     val fill = if (dark)
         Brush.horizontalGradient(listOf(Color(0xFF2B2A5C), Color(0xFF24234B)))
     else Brush.horizontalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF7F5FF)))
@@ -46,13 +55,14 @@ fun BranchListItemCard(
             .background(fill)
             .border(1.dp, outline, shape)
             .clickable(onClick=onClick)
-            .padding(horizontal=13.dp, vertical=15.dp),
+            .padding(horizontal=10.dp, vertical=9.dp),
         verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(13.dp)
     ) {
-        val iconShape=RoundedCornerShape(17.dp)
+        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(4.dp)).background(accent))
+        val iconShape=RoundedCornerShape(12.dp)
         Box(
-            modifier=Modifier.size(62.dp).clip(iconShape)
+            modifier=Modifier.size(45.dp).clip(iconShape)
                 .background(Brush.linearGradient(
                     if(dark) listOf(Color(0xFF8868EE),Color(0xFF432897))
                     else listOf(Color(0xFFDCD9FF),Color(0xFFEEEAFF))
@@ -62,7 +72,7 @@ fun BranchListItemCard(
             Box(
                 modifier=Modifier.size(43.dp).clip(RoundedCornerShape(12.dp))
                     .background(Brush.linearGradient(
-                        listOf(Color(0xFF9D79FF),Color(0xFF5C40D8),Color(0xFF432EB9))
+                        listOf(accent,accent.copy(alpha=.85f))
                     )),
                 contentAlignment=Alignment.Center
             ) {
@@ -106,6 +116,18 @@ fun BranchListItemCard(
                     style=MaterialTheme.typography.bodySmall,
                     color=colors.onSurfaceVariant
                 )
+                branch.latestPhotoAt?.let { at ->
+                    Text(android.text.format.DateFormat.getDateFormat(androidx.compose.ui.platform.LocalContext.current).format(java.util.Date(at)),
+                        style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=1)
+                }
+            }
+        }
+        if(branch.latestThumbPath!=null && branch.photoCount>0) {
+            Box(Modifier.size(56.dp),contentAlignment=Alignment.Center) {
+                Box(Modifier.size(48.dp).offset(x=4.dp,y=(-4).dp).clip(RoundedCornerShape(8.dp)).background(colors.primaryContainer))
+                coil.compose.AsyncImage(model=java.io.File(branch.latestThumbPath),contentDescription="ภาพล่าสุด",
+                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier=Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick=onPreview ?: onClick))
             }
         }
         Icon(

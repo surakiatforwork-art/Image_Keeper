@@ -9,6 +9,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PhotoDao {
+    @Query("SELECT * FROM photos ORDER BY createdAt DESC, id")
+    fun observeAllPhotos(): Flow<List<PhotoEntity>>
+
+    @Query("SELECT COUNT(*) FROM photos")
+    fun observePhotoCount(): Flow<Int>
+
     @Query("SELECT * FROM photos ORDER BY createdAt, id")
     suspend fun getAllForTransfer(): List<PhotoEntity>
 

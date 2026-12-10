@@ -6,6 +6,8 @@ sealed class Destination(val route: String) {
     data object BranchList : Destination("branch_list")
     data object AddBranch : Destination("add_branch")
     data object Settings : Destination("settings")
+    data object AllPhotos : Destination("all_photos")
+    data object Sync : Destination("sync")
     data object BranchPreview : Destination("branch_preview/{account}/{branchCode}") {
         fun createRoute(account: String, branchCode: String): String {
             return "branch_preview/${Uri.encode(account)}/${Uri.encode(branchCode)}"

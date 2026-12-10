@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -50,6 +51,8 @@ import com.branchphotovault.ui.viewmodel.AddBranchViewModel
 import com.branchphotovault.ui.viewmodel.BranchListUiState
 import com.branchphotovault.ui.viewmodel.BranchListViewModel
 import java.util.Date
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 /** Real implementation of the selected Ghost Gallery mockup, both light and dark. */
 @Composable
@@ -57,10 +60,22 @@ fun BranchListScreen(
     viewModel: BranchListViewModel,
     onOpenSettings: () -> Unit,
     onAddBranch: () -> Unit,
-    onOpenBranch: (account: String, branchCode: String) -> Unit
+    onOpenBranch: (account: String, branchCode: String) -> Unit,
+    onTab: (String)->Unit = {},
+    onPreviewPhoto: (String,String,String)->Unit = {_,_,_->},
+    onQuickCapture: (String,String)->Unit = onOpenBranch
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val container = com.branchphotovault.LocalAppContainer.current
+    val totalPhotos by container.photoCount.collectAsStateWithLifecycle(initialValue=0)
+    val totalBranches by container.branchCount.collectAsStateWithLifecycle(initialValue=0)
     val snackbar = remember { SnackbarHostState() }
+    var quickCapture by remember { mutableStateOf(false) }
+    if(quickCapture) DashboardBranchPicker(onDismiss={quickCapture=false},onPick={a,b->
+        quickCapture=false;onQuickCapture(a,b)
+    })
+    val scope = rememberCoroutineScope()
+
     val dark = MaterialTheme.colorScheme.background.luminance() < .35f
     val density = LocalDensity.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
@@ -78,20 +93,30 @@ fun BranchListScreen(
             topBar = {
                 if (keyboardVisible) {
                     CompactSearchHeader(uiState.branches.size, dark)
-                } else GalleryRibbonHeader(
+                } else Column { GalleryRibbonHeader(
                     dark = dark,
                     syncing = uiState.isSyncing,
                     onSync = viewModel::syncBranches,
                     onSettings = onOpenSettings,
                     onAddBranch = onAddBranch
                 )
+                    DashboardSummary(totalPhotos,totalBranches,uiState.lastSyncAt,uiState.isSyncing,onTab)
+                }
             },
             bottomBar = {
+                Column {
                 GallerySearchDock(
                     value = uiState.searchText,
                     onValueChange = viewModel::updateSearch,
                     keyboardVisible = keyboardVisible
                 )
+                if (!keyboardVisible) DashboardNavigation("branch_list",onTab)
+                }
+            },
+            floatingActionButton = {
+                if(!keyboardVisible) FloatingActionButton(onClick={quickCapture=true}) {
+                    Icon(Icons.Rounded.CameraAlt,contentDescription="เลือกร้านเพื่อถ่ายภาพ")
+                }
             },
             snackbarHost = { SnackbarHost(hostState = snackbar) }
         ) { padding ->
@@ -103,7 +128,14 @@ fun BranchListScreen(
                 onClearAccountFilters = viewModel::clearAccountFilters,
                 onSortChange = viewModel::updateSortOption,
                 onOnlyWithPhotosChange = viewModel::updateOnlyWithPhotos,
-                onBranchClick = onOpenBranch
+                onPhotoFilterChange = viewModel::updatePhotoFilter,
+                onBranchClick = onOpenBranch,
+                onPreview = { a,b ->
+                    scope.launch {
+                        val photo=container.photoRepository.observePhotosForBranch(a,b).first().firstOrNull()
+                        if(photo!=null) onPreviewPhoto(a,b,photo.id)
+                    }
+                }
             )
         }
     }
@@ -121,7 +153,7 @@ internal fun GalleryRibbonHeader(
     val gradient = if (dark) {
         listOf(Color(0xFF1D1C4D), Color(0xFF353075), Color(0xFF5936A4))
     } else {
-        listOf(Color(0xFF4B93F8), Color(0xFF5265DB), Color(0xFF8555E8))
+        listOf(Color(0xFF47229A), Color(0xFF6236C5), Color(0xFF933DE4))
     }
     Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(gradient))) {
         Canvas(Modifier.matchParentSize()) {
@@ -144,14 +176,14 @@ internal fun GalleryRibbonHeader(
         }
         Row(
             Modifier.fillMaxWidth().statusBarsPadding()
-                .height(110.dp)
+                .height(78.dp)
                 .padding(start=15.dp,end=9.dp,bottom=10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painterResource(R.drawable.keeper_ghost_inapp),
                 contentDescription="ผีน้อย Image Keeper",
-                modifier=Modifier.size(61.dp)
+                modifier=Modifier.size(49.dp)
             )
             Spacer(Modifier.width(7.dp))
             Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
@@ -251,14 +283,16 @@ internal fun BranchListContent(
     onClearAccountFilters: ()->Unit,
     onSortChange: (BranchSortOption)->Unit,
     onOnlyWithPhotosChange: (Boolean)->Unit,
-    onBranchClick: (account:String,branchCode:String)->Unit
+    onBranchClick: (account:String,branchCode:String)->Unit,
+    onPreview: ((String,String)->Unit)? = null,
+    onPhotoFilterChange: (String)->Unit = { onOnlyWithPhotosChange(it=="with") }
 ) {
     var accountExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
     val context=LocalContext.current
     val scheme=MaterialTheme.colorScheme
     val filtered=uiState.searchText.isNotBlank() ||
-        uiState.selectedAccounts.isNotEmpty() || uiState.onlyWithPhotos
+        uiState.selectedAccounts.isNotEmpty() || uiState.onlyWithPhotos || uiState.onlyWithoutPhotos
 
     val browseState=rememberLazyListState()
     val searchState=rememberLazyListState()
@@ -340,11 +374,11 @@ internal fun BranchListContent(
                             }
                         }
                     }
-                    Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
-                        PhotosOnlyCheckbox(
-                            checked=uiState.onlyWithPhotos,
-                            onCheckedChange=onOnlyWithPhotosChange
-                        )
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf("all" to "ทั้งหมด","with" to "มีรูปภาพ","without" to "ไม่มีรูปภาพ").forEach { (key,label) ->
+                        val current=if(uiState.onlyWithPhotos) "with" else if(uiState.onlyWithoutPhotos) "without" else "all"
+                        FilterChip(selected=current==key,onClick={onPhotoFilterChange(key)},label={Text(label,maxLines=1)},modifier=Modifier.weight(1f))
                     }
                 }
                 Row(
@@ -398,7 +432,8 @@ internal fun BranchListContent(
         } else {
             items(uiState.branches,key={it.account+"_"+it.branchCode}) {branch->
                 BranchListItemCard(branch=branch,
-                    onClick={onBranchClick(branch.account,branch.branchCode)})
+                    onClick={onBranchClick(branch.account,branch.branchCode)},
+                    onPreview=onPreview?.let { { it(branch.account,branch.branchCode) } })
             }
         }
     }

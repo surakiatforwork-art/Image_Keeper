@@ -6,9 +6,9 @@ import androidx.compose.ui.Modifier
 import com.branchphotovault.navigation.BranchPhotoVaultNavHost
 
 @Composable
-fun BranchPhotoVaultApp() {
+fun BranchPhotoVaultApp(incomingLink: String? = null, onLinkConsumed: () -> Unit = {}) {
     Surface(modifier = Modifier) {
-        BranchPhotoVaultNavHost()
+        BranchPhotoVaultNavHost(incomingLink,onLinkConsumed)
     }
 }
 

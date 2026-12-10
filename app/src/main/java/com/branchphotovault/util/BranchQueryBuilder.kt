@@ -21,7 +21,9 @@ object BranchQueryBuilder {
                 b.currentRoute AS currentRoute,
                 b.rowNumber AS rowNumber,
                 b.updatedAt AS updatedAt,
-                COUNT(p.id) AS photoCount
+                COUNT(p.id) AS photoCount,
+                (SELECT q.localThumbPath FROM photos q WHERE q.account=b.account AND q.branchCode=b.branchCode ORDER BY q.createdAt DESC, q.id LIMIT 1) AS latestThumbPath,
+                MAX(p.createdAt) AS latestPhotoAt
             FROM branches b
             LEFT JOIN photos p
                 ON p.account = b.account

@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class BranchDao {
+    @Query("SELECT COUNT(*) FROM branches")
+    abstract fun observeBranchCount(): Flow<Int>
+
     @Query("SELECT * FROM branches")
     abstract suspend fun getAllForTransfer(): List<BranchEntity>
 

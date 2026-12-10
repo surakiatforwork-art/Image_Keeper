@@ -26,6 +26,7 @@ data class BranchListUiState(
     val selectedAccounts: Set<String> = emptySet(),
     val sortOption: BranchSortOption = BranchSortOption.ACCOUNT,
     val onlyWithPhotos: Boolean = false,
+    val onlyWithoutPhotos: Boolean = false,
     val branches: List<BranchListItem> = emptyList(),
     val lastSyncAt: Long? = null,
     val isSyncing: Boolean = false,
@@ -68,27 +69,30 @@ class BranchListViewModel(
             )
         } ?: BranchSortOption.ACCOUNT
     )
-    private val onlyWithPhotos = MutableStateFlow(
-        savedStateHandle["with_photos"]
-            ?: browsePreferences.getBoolean("with_photos", false)
+    private val photoFilter = MutableStateFlow(
+        savedStateHandle.get<String>("photo_filter")
+            ?: browsePreferences.getString("photo_filter",null)
+            ?: if (savedStateHandle.get<Boolean>("with_photos")
+                ?: browsePreferences.getBoolean("with_photos",false)) "with" else "all"
     )
     private val isSyncing = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
 
-    private data class BranchFilters(val search: String, val accounts: Set<String>, val sort: BranchSortOption, val withPhotos: Boolean)
+    private data class BranchFilters(val search: String, val accounts: Set<String>, val sort: BranchSortOption, val photoFilter: String)
 
-    private val branchesFlow = combine(searchText, selectedAccounts, sortOption, onlyWithPhotos) { search, accounts, sort, withPhotos ->
-        BranchFilters(search, accounts, sort, withPhotos)
-    }.flatMapLatest { (search, accounts, sort, withPhotos) ->
+    private val branchesFlow = combine(searchText, selectedAccounts, sortOption, photoFilter) { search, accounts, sort, presence ->
+        BranchFilters(search, accounts, sort, presence)
+    }.flatMapLatest { (search, accounts, sort, presence) ->
         // SQL still handles search/sort/photo-count; account checkbox selections
         // are matched exactly (no substring LIKE or hand-built SQL).
         branchRepository.observeBranches(
             searchText = search,
             accountFilter = null,
             sortOption = sort,
-            onlyWithPhotos = withPhotos
+            onlyWithPhotos = presence == "with"
         ).map { branches ->
-            if (accounts.isEmpty()) branches else branches.filter { it.account in accounts }
+            branches.filter { (accounts.isEmpty() || it.account in accounts) &&
+                (presence != "without" || it.photoCount == 0) }
         }
     }
 
@@ -112,13 +116,14 @@ class BranchListViewModel(
         inputsFlow,
         branchesFlow,
         settingsRepository.lastSyncAtFlow,
-        onlyWithPhotos
-    ) { inputs, branches, lastSyncAt, withPhotos ->
+        photoFilter
+    ) { inputs, branches, lastSyncAt, presence ->
         BranchListUiState(
             searchText = inputs.searchText,
             selectedAccounts = inputs.selectedAccounts,
             sortOption = inputs.sortOption,
-            onlyWithPhotos = withPhotos,
+            onlyWithPhotos = presence == "with",
+            onlyWithoutPhotos = presence == "without",
             branches = branches,
             lastSyncAt = lastSyncAt,
             isSyncing = inputs.isSyncing,
@@ -164,10 +169,15 @@ class BranchListViewModel(
         browsePreferences.edit().putString("branch_sort", value.name).apply()
     }
 
-    fun updateOnlyWithPhotos(value: Boolean) {
-        onlyWithPhotos.value = value
-        savedStateHandle["with_photos"] = value
-        browsePreferences.edit().putBoolean("with_photos", value).apply()
+    fun updateOnlyWithPhotos(value: Boolean) = updatePhotoFilter(if(value) "with" else "all")
+
+    fun updatePhotoFilter(value:String) {
+        require(value in setOf("all","with","without"))
+        photoFilter.value=value
+        savedStateHandle["photo_filter"]=value
+        savedStateHandle["with_photos"]=value=="with"
+        browsePreferences.edit().putString("photo_filter",value)
+            .putBoolean("with_photos",value=="with").apply()
     }
 
     fun syncBranches() {

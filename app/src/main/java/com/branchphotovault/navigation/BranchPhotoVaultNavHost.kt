@@ -2,6 +2,12 @@ package com.branchphotovault.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.branchphotovault.ui.screens.DashboardAllPhotos
+import com.branchphotovault.ui.screens.DashboardSync
+import com.branchphotovault.ui.screens.DashboardNavigation
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -26,16 +32,57 @@ import com.branchphotovault.ui.viewmodel.PhotoViewerViewModel
 import com.branchphotovault.ui.viewmodel.SettingsViewModel
 
 @Composable
-fun BranchPhotoVaultNavHost() {
+fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> Unit = {}) {
     val navController = rememberNavController()
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val workSession = remember(context) { BranchWorkSession(context) }
 
+    val entry by navController.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    var linkMessage by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // Do not interrupt a camera, import, viewer or active branch with an external request.
+    LaunchedEffect(incomingLink,route) {
+        val raw = incomingLink ?: return@LaunchedEffect
+        if (route == null) return@LaunchedEffect
+        if (route != Destination.BranchList.route) {
+            linkMessage = "กลับไปหน้าสาขาก่อน แล้วเปิดลิงก์อีกครั้ง เพื่อไม่รบกวนงานที่กำลังทำ"
+            onLinkConsumed()
+            return@LaunchedEffect
+        }
+        val request = com.branchphotovault.integration.StoreContextLink.parse(raw)
+        val branch = request?.let { container.photoRepository.getBranch(it.key.account,it.key.branchCode) }
+        if (navController.currentDestination?.route != Destination.BranchList.route) return@LaunchedEffect
+        if (branch == null) {
+            linkMessage = "ไม่พบสาขาที่ตรงกับลิงก์ กรุณาตรวจสอบรหัสหรือรีเฟรชรายการสาขา"
+        } else {
+            linkMessage = null
+            workSession.rememberBranch(branch.account,branch.branchCode)
+            navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)) { launchSingleTop=true }
+        }
+        onLinkConsumed()
+    }
+    linkMessage?.let { message ->
+        androidx.compose.material3.AlertDialog(onDismissRequest={linkMessage=null;onLinkConsumed()},
+            title={androidx.compose.material3.Text("เปิดสาขาจากลิงก์")},
+            text={androidx.compose.material3.Text(message)},
+            confirmButton={androidx.compose.material3.TextButton(onClick={linkMessage=null;onLinkConsumed()}) { androidx.compose.material3.Text("ตกลง") }})
+    }
+    fun selectTab(target:String) {
+        if (route==target) return
+        workSession.clearBranch()
+        navController.navigate(target) {
+            popUpTo(Destination.BranchList.route) { saveState=true }
+            launchSingleTop=true
+            restoreState=true
+        }
+    }
+
     // The NavController itself keeps the ordinary task-switching back stack.
     // Only fall back to the last branch if it starts on the list (cold start or
     // manufacturer process recreation), and do not re-navigate over a restored route.
     LaunchedEffect(navController) {
+        if (incomingLink != null) return@LaunchedEffect
         val savedBranch = workSession.lastBranch() ?: return@LaunchedEffect
         if (navController.currentDestination?.route == Destination.BranchList.route) {
             navController.navigate(
@@ -58,7 +105,14 @@ fun BranchPhotoVaultNavHost() {
             )
             BranchListScreen(
                 viewModel = viewModel,
-                onOpenSettings = { navController.navigate(Destination.Settings.route) },
+                onOpenSettings = { selectTab(Destination.Settings.route) },
+                onTab = ::selectTab,
+                onPreviewPhoto = { a,b,id -> navController.navigate(Destination.PhotoViewer.createRoute(a,b,id)) },
+                onQuickCapture = { a,b ->
+                    workSession.rememberBranch(a,b)
+                    navController.navigate(Destination.BranchPreview.createRoute(a,b))
+                    navController.currentBackStackEntry?.savedStateHandle?.set("quick_capture",true)
+                },
                 onAddBranch = { navController.navigate(Destination.AddBranch.route) },
                 onOpenBranch = { account, branchCode ->
                     workSession.rememberBranch(account, branchCode)
@@ -116,9 +170,12 @@ fun BranchPhotoVaultNavHost() {
                 navController.popBackStack()
             }
             val captureStatus = container.captureController.queue.status.collectAsStateWithLifecycle().value
+            val quickCapture by entry.savedStateHandle.getStateFlow("quick_capture",false).collectAsStateWithLifecycle()
             BranchPreviewScreen(
                 viewModel = viewModel,
                 captureStatus = captureStatus,
+                quickCapture = quickCapture,
+                onQuickCaptureConsumed = { entry.savedStateHandle["quick_capture"]=false },
                 onRetryCaptures = container.captureController.queue::retry,
                 onBack = {
                     workSession.clearBranch()
@@ -193,6 +250,17 @@ fun BranchPhotoVaultNavHost() {
             )
         }
 
+        composable(Destination.AllPhotos.route) {
+            DashboardAllPhotos(onTab=::selectTab,onPhoto={ a,b,id ->
+                navController.navigate(Destination.PhotoViewer.createRoute(a,b,id))
+            },onBranch={a,b ->
+                workSession.rememberBranch(a,b)
+                navController.navigate(Destination.BranchPreview.createRoute(a,b))
+            })
+        }
+        composable(Destination.Sync.route) {
+            DashboardSync(onTab=::selectTab)
+        }
         composable(Destination.Settings.route) {
             val viewModel: SettingsViewModel = viewModel(
                 factory = SettingsViewModel.provideFactory(
@@ -203,7 +271,8 @@ fun BranchPhotoVaultNavHost() {
             )
             SettingsScreen(
                 viewModel = viewModel,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                bottomBar = { DashboardNavigation(Destination.Settings.route,::selectTab) }
             )
         }
     }

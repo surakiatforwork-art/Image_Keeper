@@ -7,6 +7,8 @@ data class BranchListItem(
     val currentRoute: Int?,
     val rowNumber: Int?,
     val updatedAt: String?,
-    val photoCount: Int
+    val photoCount: Int,
+    val latestThumbPath: String? = null,
+    val latestPhotoAt: Long? = null
 )
 

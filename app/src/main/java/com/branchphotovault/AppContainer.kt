@@ -43,6 +43,9 @@ class AppContainer(context: Context) {
     private val imageProcessor = ImageProcessor(appContext)
     private val mediaStoreExporter = MediaStoreExporter(appContext)
 
+    val allPhotos = database.photoDao().observeAllPhotos()
+    val photoCount = database.photoDao().observePhotoCount()
+    val branchCount = database.branchDao().observeBranchCount()
     val settingsRepository = SettingsRepository(appContext)
     val appsScriptService: AppsScriptService = retrofit.create(AppsScriptService::class.java)
 

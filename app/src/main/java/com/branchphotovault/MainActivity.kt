@@ -12,6 +12,22 @@ import com.branchphotovault.data.model.AppThemeMode
 import com.branchphotovault.ui.theme.BranchPhotoVaultTheme
 
 class MainActivity : ComponentActivity() {
+    private val incomingLink = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private fun receiveLink(intent: android.content.Intent?) {
+        if (intent?.action == android.content.Intent.ACTION_VIEW) {
+            incomingLink.value = intent.dataString?.takeIf { it.length<=4096 } ?: ""
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pending_store_link",incomingLink.value)
+        super.onSaveInstanceState(outState)
+    }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveLink(intent)
+    }
+
     private val volumeShutterKeys = VolumeShutterKeyDispatcher()
     private var volumeShutterCallback: (() -> Unit)? = null
 
@@ -63,6 +79,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (savedInstanceState == null) receiveLink(intent)
+        else incomingLink.value=savedInstanceState.getString("pending_store_link")
         val app = application as BranchPhotoVaultApplication
 
         setContent {
@@ -76,7 +94,8 @@ class MainActivity : ComponentActivity() {
             }
             BranchPhotoVaultTheme(darkTheme = useDark) {
                 CompositionLocalProvider(LocalAppContainer provides app.container) {
-                    BranchPhotoVaultApp()
+                    val request by incomingLink.collectAsStateWithLifecycle()
+                    BranchPhotoVaultApp(request) { incomingLink.value = null }
                 }
             }
         }

@@ -45,7 +45,8 @@ import com.branchphotovault.ui.viewmodel.SettingsViewModel
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    bottomBar: @Composable () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedTheme by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -68,6 +69,7 @@ fun SettingsScreen(
                 }
             )
         },
+        bottomBar = bottomBar,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         Column(
