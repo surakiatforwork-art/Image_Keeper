@@ -16,7 +16,7 @@ class OfficialUpdateParsingTest {
     private fun example(
         tag: String = "v1.4.4",
         prerelease: Boolean = false,
-        url: String = "https://github.com/surakiatforwork-art/Image_Keeper/releases/download/v1.4.4/ImageKeeper_v1.4.4.apk",
+        url: String = "https://github.com/surakiatforwork-art/Image_Keeper/releases/download/$tag/ImageKeeper_$tag.apk",
         digest: String = "sha256:" + "a".repeat(64)
     ): String = JSONObject().apply {
         put("tag_name", tag)
@@ -25,7 +25,7 @@ class OfficialUpdateParsingTest {
         put("draft", false)
         put("prerelease", prerelease)
         put("assets", JSONArray().put(JSONObject().apply {
-            put("name", "ImageKeeper_v1.4.4.apk")
+            put("name", "ImageKeeper_$tag.apk")
             put("browser_download_url", url)
             put("digest", digest)
             put("size", 390000000L)

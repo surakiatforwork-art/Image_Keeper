@@ -58,6 +58,21 @@ class KeeperBranchIdentityTest {
         assertEquals(listOf(branch("CJ MORE","730","ท่าอิฐ")),known)
     }
 
+    @Test fun legacyPrefixedNamesAreCleanedWithoutRemovingLocationNumbers() {
+        assertEquals("แจ้งวัฒนะ 38", KeeperBranchIdentity.cleanShopName("7-ELEVEN","02695","02695 แจ้งวัฒนะ 38"))
+        assertEquals("ม.ร่มเย็น", KeeperBranchIdentity.cleanShopName("7-ELEVEN","09875","9875 ม.ร่มเย็น"))
+        assertEquals("คลอง 6", KeeperBranchIdentity.cleanShopName("7-ELEVEN","00006","คลอง 6"))
+        assertEquals("12345 Other", KeeperBranchIdentity.cleanShopName("TOPS","12345","12345 Other"))
+        assertEquals("02695", KeeperBranchIdentity.cleanShopName("7-ELEVEN","02695","02695"))
+        assertEquals("02695 แจ้งวัฒนะ 38", KeeperBranchIdentity.photoTag("7-ELEVEN","02695","02695 แจ้งวัฒนะ 38"))
+        val photo = com.branchphotovault.data.local.PhotoEntity("id","7-ELEVEN","2695","02695 แจ้งวัฒนะ 38",null,"a","b",1L,"2026-12",null,"02695 02695 แจ้งวัฒนะ 38")
+        val normalized = KeeperBranchIdentity.normalizePhoto(photo)
+        assertEquals("แจ้งวัฒนะ 38",normalized.shopName)
+        assertEquals("02695 แจ้งวัฒนะ 38",normalized.tag)
+        assertEquals("custom",KeeperBranchIdentity.normalizePhoto(photo.copy(tag="custom")).tag)
+        assertEquals(normalized,KeeperBranchIdentity.normalizePhoto(normalized))
+    }
+
     @Test fun generatedTagsUseLatestShopNameAndCanonicalCode() {
         assertEquals("00056 นนทบุรี 3", KeeperBranchIdentity.photoTag("7-ELEVEN", "56", "นนทบุรี 3"))
         assertEquals("730 ท่าอิฐ", KeeperBranchIdentity.photoTag("CJ", "730", "ท่าอิฐ"))

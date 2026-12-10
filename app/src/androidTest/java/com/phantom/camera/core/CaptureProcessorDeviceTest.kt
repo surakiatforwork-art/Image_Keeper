@@ -17,6 +17,32 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class CaptureProcessorDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    // Android's JPEG encoder can insert an ICC APP2 segment. Rust intentionally
+    // delegates such images to Android for color management. Use unprofiled
+    // synthetic JPEGs for the strict JNI parity benchmark.
+    private fun stripIccProfile(file: File) {
+        val bytes = file.readBytes()
+        check(bytes[0].toInt() and 255 == 255 && bytes[1].toInt() and 255 == 216)
+        val output = java.io.ByteArrayOutputStream(bytes.size)
+        output.write(bytes, 0, 2)
+        var i = 2
+        while (i + 4 <= bytes.size) {
+            check(bytes[i].toInt() and 255 == 255)
+            val marker = bytes[i+1].toInt() and 255
+            if (marker == 0xda || marker == 0xd9) {
+                output.write(bytes, i, bytes.size-i)
+                file.writeBytes(output.toByteArray())
+                return
+            }
+            val length = ((bytes[i+2].toInt() and 255) shl 8) or (bytes[i+3].toInt() and 255)
+            check(length >= 2 && i+2+length <= bytes.size)
+            val icc = marker == 0xe2 && length >= 16 &&
+                String(bytes, i+4, 12, Charsets.US_ASCII) == "ICC_PROFILE\u0000"
+            if (!icc) output.write(bytes, i, length+2)
+            i += length+2
+        }
+        error("Invalid synthetic JPEG")
+    }
     private fun fixture(file: File, w: Int, h: Int, orientation: Int) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
@@ -33,6 +59,7 @@ class CaptureProcessorDeviceTest {
             setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
             saveAttributes()
         }
+        stripIccProfile(file)
     }
     private fun quadrants(file: File): List<Int> {
         val b = requireNotNull(BitmapFactory.decodeFile(file.absolutePath))

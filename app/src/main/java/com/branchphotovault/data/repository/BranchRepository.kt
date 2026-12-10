@@ -68,7 +68,7 @@ class BranchRepository(
         val key = KeeperBranchIdentity.canonical(account, branchCode)
         val normalizedAccount = key.account
         val normalizedBranchCode = key.branchCode
-        val normalizedShopName = shopName.trim()
+        val normalizedShopName = KeeperBranchIdentity.cleanShopName(key.account,key.branchCode,shopName)
 
         val existing = branchDao.findIdentity(
             account = normalizedAccount,
@@ -114,7 +114,7 @@ class BranchRepository(
     suspend fun renameBranch(account: String, branchCode: String, shopName: String): BranchEntity = mutationMutex.withLock {
         val key = KeeperBranchIdentity.canonical(account,branchCode)
         val existing = requireNotNull(branchDao.getBranch(key.account, key.branchCode)) { "Branch not found." }
-        val name = shopName.trim()
+        val name = KeeperBranchIdentity.cleanShopName(key.account,key.branchCode,shopName)
         require(name.isNotEmpty() && !name.startsWith("=")) { "Invalid shop name." }
         if (existing.shopName == name) return@withLock existing
         val response = service.renameBranch(url = requireConfiguredBaseUrl(),

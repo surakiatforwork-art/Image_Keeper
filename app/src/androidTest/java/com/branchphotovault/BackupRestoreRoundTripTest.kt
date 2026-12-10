@@ -19,6 +19,54 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class BackupRestoreRoundTripTest {
+    @Test fun legacyPrefixedNamesAndTagsRoundTripWithoutChangingFiles() = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        check(ctx.packageName.endsWith(".backupqa"))
+        val root=File(ctx.cacheDir,"legacy-name-roundtrip-"+UUID.randomUUID()).apply{mkdirs()}
+        val source=Room.inMemoryDatabaseBuilder(ctx,AppDatabase::class.java).build()
+        val target=Room.inMemoryDatabaseBuilder(ctx,AppDatabase::class.java).build()
+        try {
+            val main=File(root,"main.jpg")
+            val thumb=File(root,"thumb.jpg")
+            for (f in listOf(main,thumb)) {
+                val b=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888)
+                try { f.outputStream().use { assertTrue(b.compress(Bitmap.CompressFormat.JPEG,90,it)) } }
+                finally { b.recycle() }
+            }
+            val name="02695 แจ้งวัฒนะ 38"
+            val tags=listOf(null,"02695 02695 แจ้งวัฒนะ 38","custom")
+            source.branchDao().upsert(BranchEntity("7-ELEVEN","2695",name,null,null,null))
+            source.photoDao().insertAll(tags.mapIndexed { i,tag ->
+                PhotoEntity("legacy-$i","7-ELEVEN","2695",name,null,main.absolutePath,thumb.absolutePath,
+                    1796000000000L+i,"2026-12","note-$i",tag)
+            })
+            val archive=File(root,"legacy.zip")
+            val uri=Uri.fromFile(archive)
+            val exporter=PhotoTransfer(ctx,source,root)
+            val importer=PhotoTransfer(ctx,target,File(root,"restored").apply{mkdirs()})
+            assertEquals(3,exporter.export(uri,TransferFilter()))
+            val bytes=archive.readBytes()
+            val first=importer.import(uri,TransferFilter())
+            assertEquals(3,first.imported)
+            assertEquals("แจ้งวัฒนะ 38",target.branchDao().getBranch("7-ELEVEN","02695")?.shopName)
+            val rows=target.photoDao().getAllForTransfer().sortedBy { it.id }
+            assertEquals(3,rows.size)
+            rows.forEachIndexed { i,p ->
+                assertEquals("02695",p.branchCode)
+                assertEquals("แจ้งวัฒนะ 38",p.shopName)
+                assertEquals(if(i==2) "custom" else "02695 แจ้งวัฒนะ 38",p.tag)
+                assertEquals("note-$i",p.note)
+                assertArrayEquals(main.readBytes(),File(p.localMainPath).readBytes())
+                assertArrayEquals(thumb.readBytes(),File(p.localThumbPath).readBytes())
+            }
+            val second=importer.import(uri,TransferFilter())
+            assertEquals(3,second.skipped)
+            assertEquals(0,second.conflicts)
+            assertEquals(0,second.imported)
+            assertArrayEquals(bytes,archive.readBytes())
+        } finally { source.close(); target.close(); root.deleteRecursively() }
+    }
+
     @Test fun isolatedRoundTripDuplicatesConflictsCancelCorruptionAndRecovery() = runBlocking {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         // Refuse to run on the installed user's real package. Only isolated QA build.
