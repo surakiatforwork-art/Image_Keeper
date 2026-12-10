@@ -11,6 +11,10 @@ import com.branchphotovault.data.remote.toEntity
 import com.branchphotovault.util.BranchQueryBuilder
 import com.branchphotovault.util.DateTimeUtils
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class DuplicateBranchException(val branch: BranchEntity) : IllegalStateException("Branch already exists.")
 
 class BranchRepository(
     private val branchDao: BranchDao,
@@ -18,6 +22,8 @@ class BranchRepository(
     private val service: AppsScriptService,
     private val settingsRepository: SettingsRepository
 ) {
+
+    private val mutationMutex = Mutex()
 
     fun observeBranches(
         searchText: String,
@@ -39,7 +45,7 @@ class BranchRepository(
         return branchDao.observeBranch(account = account, branchCode = branchCode)
     }
 
-    suspend fun syncBranches(): Int {
+    suspend fun syncBranches(): Int = mutationMutex.withLock {
         val baseUrl = requireConfiguredBaseUrl()
         val response = service.branches(url = baseUrl)
         if (!response.ok) {
@@ -49,24 +55,24 @@ class BranchRepository(
         val entities = response.items.map { dto -> dto.toEntity(response.updatedAt ?: DateTimeUtils.nowFormatted()) }
         branchDao.replaceAll(entities)
         settingsRepository.setLastSyncAt(System.currentTimeMillis())
-        return entities.size
+        entities.size
     }
 
     suspend fun addBranch(
         account: String,
         branchCode: String,
         shopName: String
-    ): BranchEntity {
+    ): BranchEntity = mutationMutex.withLock {
         val normalizedAccount = account.trim()
         val normalizedBranchCode = branchCode.trim()
         val normalizedShopName = shopName.trim()
 
-        val existing = branchDao.getBranch(
+        val existing = branchDao.findIdentity(
             account = normalizedAccount,
             branchCode = normalizedBranchCode
         )
         if (existing != null) {
-            throw IllegalStateException("Branch already exists locally.")
+            throw DuplicateBranchException(existing)
         }
 
         val baseUrl = requireConfiguredBaseUrl()
@@ -77,6 +83,14 @@ class BranchRepository(
             shopName = normalizedShopName
         )
         if (!response.ok) {
+            if (response.error == "DUPLICATE_BRANCH") {
+                val duplicate = response.item?.toEntity(response.updatedAt)
+                    ?: throw IllegalStateException(response.requireOkMessage())
+                require(duplicate.account.equals(normalizedAccount, ignoreCase = true) &&
+                    duplicate.branchCode.equals(normalizedBranchCode, ignoreCase = true))
+                branchDao.upsertAndRefresh(duplicate)
+                throw DuplicateBranchException(duplicate)
+            }
             throw IllegalStateException(response.requireOkMessage())
         }
 
@@ -89,8 +103,26 @@ class BranchRepository(
             rowNumber = null,
             updatedAt = updatedAt
         )
-        branchDao.upsert(entity)
-        return entity
+        branchDao.upsertAndRefresh(entity)
+        entity
+    }
+
+    suspend fun renameBranch(account: String, branchCode: String, shopName: String): BranchEntity = mutationMutex.withLock {
+        val existing = requireNotNull(branchDao.getBranch(account, branchCode)) { "Branch not found." }
+        val name = shopName.trim()
+        require(name.isNotEmpty() && !name.startsWith("=")) { "Invalid shop name." }
+        if (existing.shopName == name) return@withLock existing
+        val response = service.renameBranch(url = requireConfiguredBaseUrl(),
+            account = existing.account, branchCode = existing.branchCode, shopName = name)
+        if (!response.ok) throw IllegalStateException(response.requireOkMessage())
+        val remote = requireNotNull(response.item) { "Missing branch response." }
+        require(remote.account.equals(existing.account, ignoreCase = true) &&
+            remote.branchCode.equals(existing.branchCode, ignoreCase = true) &&
+            remote.shopName.trim() == name) { "Unexpected branch response." }
+        val updated = existing.copy(shopName = name, rowNumber = remote.rowNumber,
+            updatedAt = response.updatedAt ?: DateTimeUtils.nowFormatted())
+        branchDao.upsertAndRefresh(updated)
+        updated
     }
 
     suspend fun healthCheck() {

@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.branchphotovault.data.repository.BranchRepository
+import com.branchphotovault.data.repository.DuplicateBranchException
+import com.branchphotovault.data.local.BranchEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +19,7 @@ data class AddBranchUiState(
     val shopName: String = "",
     val isSubmitting: Boolean = false,
     val message: String? = null,
+    val duplicateBranch: BranchEntity? = null,
     val createdAccount: String? = null,
     val createdBranchCode: String? = null
 )
@@ -43,13 +47,14 @@ class AddBranchViewModel(
 
     fun submit() {
         val snapshot = _uiState.value
+        if (snapshot.isSubmitting) return
         if (snapshot.account !in ACCOUNTS || snapshot.branchCode.isBlank() || snapshot.shopName.isBlank()) {
             _uiState.update { it.copy(message = "Choose an Account, then enter branch code and shop name.") }
             return
         }
 
+        _uiState.update { it.copy(isSubmitting = true, message = null, duplicateBranch = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, message = null) }
             try {
                 val branch = branchRepository.addBranch(
                     account = snapshot.account,
@@ -64,6 +69,11 @@ class AddBranchViewModel(
                         createdBranchCode = branch.branchCode
                     )
                 }
+            } catch (duplicate: DuplicateBranchException) {
+                _uiState.update { it.copy(isSubmitting = false, duplicateBranch = duplicate.branch) }
+            } catch (cancelled: CancellationException) {
+                _uiState.update { it.copy(isSubmitting = false) }
+                throw cancelled
             } catch (error: Exception) {
                 _uiState.update {
                     it.copy(
@@ -73,6 +83,15 @@ class AddBranchViewModel(
                 }
             }
         }
+    }
+
+    fun dismissDuplicate() {
+        _uiState.update { it.copy(duplicateBranch = null) }
+    }
+
+    fun openDuplicate() {
+        val branch = _uiState.value.duplicateBranch ?: return
+        _uiState.update { it.copy(duplicateBranch = null, createdAccount = branch.account, createdBranchCode = branch.branchCode) }
     }
 
     fun consumeNavigation() {

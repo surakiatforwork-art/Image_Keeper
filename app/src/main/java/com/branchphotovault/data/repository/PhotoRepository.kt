@@ -334,7 +334,7 @@ class PhotoRepository(
                 tag = null
             )
             withContext(NonCancellable) {
-                if (commit == null) photoDao.insert(photo) else commit(photo)
+                if (commit == null) photoDao.insertWithCurrentName(photo) else commit(photo)
                 committed = true
             }
             return photo

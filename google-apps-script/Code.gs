@@ -10,6 +10,7 @@ var CONFIG = {
     health: 'health',
     branches: 'branches',
     addBranch: 'addBranch',
+    renameBranch: 'renameBranch',
     updateRoute: 'updateRoute'
   }
 };
@@ -39,6 +40,8 @@ function doPost(e) {
     switch (action) {
       case CONFIG.ACTIONS.addBranch:
         return jsonOutput_(handleAddBranch_(request));
+      case CONFIG.ACTIONS.renameBranch:
+        return jsonOutput_(handleRenameBranch_(request));
       case CONFIG.ACTIONS.updateRoute:
         return jsonOutput_(errorResponse_(action, 'Route is no longer supported.'));
       default:
@@ -154,6 +157,31 @@ function handleAddBranch_(request) {
       item: item,
       updatedAt: formatDateTime_(getSpreadsheetLastUpdated_(spreadsheet))
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleRenameBranch_(request) {
+  var account = normalizeText_(request.account, true);
+  var branchCode = normalizeText_(request.branchCode, true);
+  var shopName = normalizeText_(request.shopName, false);
+  if (!account || !branchCode || !shopName || shopName.charAt(0) === '=') {
+    throw new Error('Valid account, branchCode and shopName are required.');
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getSheet_();
+    var headerMap = getHeaderMap_(sheet);
+    var target = findBranchRow_(sheet, headerMap, account, branchCode);
+    if (!target) return {ok:false, action:CONFIG.ACTIONS.renameBranch, error:'BRANCH_NOT_FOUND'};
+    // Only the name cell is mutable; never update account or branch code.
+    sheet.getRange(target.rowNumber, headerMap[CONFIG.HEADERS.shopName]).setValue(shopName);
+    var item = target.item;
+    item.shopName = shopName;
+    return {ok:true, action:CONFIG.ACTIONS.renameBranch, item:item,
+      updatedAt:formatDateTime_(new Date())};
   } finally {
     lock.releaseLock();
   }

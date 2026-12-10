@@ -117,6 +117,26 @@ fun BranchPreviewScreen(
 
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showSendConfirmation by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf<String?>(null) }
+    editName?.let { name ->
+        AlertDialog(
+            onDismissRequest = { editName = null },
+            title = { Text("เปลี่ยนชื่อร้าน") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${uiState.branch?.account.orEmpty()} · ${uiState.branch?.branchCode.orEmpty()}")
+                    OutlinedTextField(value = name, onValueChange = { editName = it },
+                        label = { Text("ชื่อร้าน") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("เปลี่ยนเฉพาะชื่อร้าน รูปภาพเดิมจะยังอยู่ครบ")
+                }
+            },
+            confirmButton = { TextButton(enabled = name.isNotBlank() && !name.trim().startsWith("="), onClick = {
+                editName = null
+                viewModel.renameBranch(name)
+            }) { Text("บันทึก") } },
+            dismissButton = { TextButton(onClick = { editName = null }) { Text("ยกเลิก") } }
+        )
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -354,6 +374,9 @@ fun BranchPreviewScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                IconButton(onClick = { editName = branch.shopName }, enabled = !uiState.isProcessing) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "เปลี่ยนชื่อร้าน")
                                 }
                                 Surface(
                                     color = MaterialTheme.colorScheme.tertiaryContainer,

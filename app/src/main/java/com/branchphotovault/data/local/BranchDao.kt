@@ -43,6 +43,22 @@ abstract class BranchDao {
     )
     abstract suspend fun getBranch(account: String, branchCode: String): BranchEntity?
 
+    @Query("SELECT * FROM branches WHERE UPPER(TRIM(account)) = UPPER(TRIM(:account)) AND UPPER(TRIM(branchCode)) = UPPER(TRIM(:branchCode)) LIMIT 1")
+    abstract suspend fun findIdentity(account: String, branchCode: String): BranchEntity?
+
+    @Query("SELECT * FROM branches WHERE EXISTS (SELECT 1 FROM photos WHERE photos.account = branches.account AND photos.branchCode = branches.branchCode)")
+    abstract suspend fun branchesWithPhotos(): List<BranchEntity>
+
+    @Query("""UPDATE photos SET shopName = (SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode)
+        WHERE EXISTS (SELECT 1 FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode AND b.shopName != photos.shopName)""")
+    abstract suspend fun refreshPhotoNames()
+
+    @Transaction
+    open suspend fun upsertAndRefresh(branch: BranchEntity) {
+        upsert(branch)
+        refreshPhotoNames()
+    }
+
     @Upsert
     abstract suspend fun upsert(branch: BranchEntity)
 
@@ -54,8 +70,11 @@ abstract class BranchDao {
 
     @Transaction
     open suspend fun replaceAll(branches: List<BranchEntity>) {
+        val keys = branches.map { it.account to it.branchCode }.toSet()
+        val retained = branchesWithPhotos().filter { (it.account to it.branchCode) !in keys }
         deleteAll()
-        upsertAll(branches)
+        upsertAll(retained + branches)
+        refreshPhotoNames()
     }
 }
 

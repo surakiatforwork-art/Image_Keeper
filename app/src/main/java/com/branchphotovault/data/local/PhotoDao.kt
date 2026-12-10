@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -19,6 +20,15 @@ interface PhotoDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(photo: PhotoEntity)
+
+    @Query("""UPDATE photos SET shopName = COALESCE((SELECT b.shopName FROM branches b WHERE b.account = photos.account AND b.branchCode = photos.branchCode), shopName) WHERE id = :photoId""")
+    suspend fun refreshName(photoId: String)
+
+    @Transaction
+    suspend fun insertWithCurrentName(photo: PhotoEntity) {
+        insert(photo)
+        refreshName(photo.id)
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(photos: List<PhotoEntity>)

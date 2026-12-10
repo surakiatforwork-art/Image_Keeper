@@ -200,6 +200,23 @@ class BranchPreviewViewModel(
         }
     }
 
+    fun renameBranch(newName: String) {
+        if (activeOperations.value > 0) return
+        beginOperation()
+        viewModelScope.launch {
+            try {
+                branchRepository.renameBranch(account, branchCode, newName)
+                message.value = "เปลี่ยนชื่อร้านสำเร็จ"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message.value = error.message ?: "เปลี่ยนชื่อร้านไม่สำเร็จ"
+            } finally {
+                endOperation()
+            }
+        }
+    }
+
     fun saveSelectedToGallery() {
         val selectedIds = uiState.value.selectedPhotoIds
         if (selectedIds.isEmpty()) return

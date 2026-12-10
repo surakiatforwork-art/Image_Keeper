@@ -32,4 +32,14 @@ interface AppsScriptService {
         @Field("shopName") shopName: String
     ): MutationResponse
 
+    @FormUrlEncoded
+    @POST
+    suspend fun renameBranch(
+        @Url url: String,
+        @Field("action") action: String = "renameBranch",
+        @Field("account") account: String,
+        @Field("branchCode") branchCode: String,
+        @Field("shopName") shopName: String
+    ): MutationResponse
+
 }

@@ -22,7 +22,8 @@ for (const headers of [['account','branchCode','shopName'],['account','branchCod
   const rows=[headers,headers.map(h=>({account:'LAWSON',branchCode:'P3638',shopName:'Existing',route:7})[h])];
   let locked=false;
   const sheet={getLastRow:()=>rows.length,getLastColumn:()=>headers.length,
-    getRange:(r,col,n,w)=>({getValues:()=>rows.slice(r-1,r-1+n).map(x=>x.slice(col-1,col-1+w))}),
+    getRange:(r,col,n,w)=>({getValues:()=>rows.slice(r-1,r-1+n).map(x=>x.slice(col-1,col-1+w)),
+      setValue:v=>{assert.equal(locked,true);rows[r-1][col-1]=v;}}),
     appendRow:r=>{assert.equal(locked,true);rows.push(r);},
     getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock'}),getName:()=> 'GBKK4_List'};
   c.getSheet_=()=>sheet;
@@ -42,5 +43,18 @@ for (const headers of [['account','branchCode','shopName'],['account','branchCod
   assert.equal(response.ok,false);assert.equal(rows.length,3);
   if(headers.includes('route')) assert.equal(rows[1][headers.indexOf('route')],7);
   response=c.doGet({parameter:{action:'branches'}});assert.equal(response.count,2);
+  const identityBefore=rows.map(r=>[r[headers.indexOf('account')],r[headers.indexOf('branchCode')]]);
+  response=c.doPost({parameter:{action:'renameBranch',account:' lawson ',branchCode:' p3638 ',shopName:'Renamed'}});
+  assert.equal(response.ok,true);assert.equal(response.item.shopName,'Renamed');
+  assert.equal(rows[1][headers.indexOf('shopName')],'Renamed');
+  assert.deepEqual(rows.map(r=>[r[headers.indexOf('account')],r[headers.indexOf('branchCode')]]),identityBefore);
+  assert.equal(rows[2][headers.indexOf('shopName')],'New');
+  response=c.doPost({parameter:{action:'renameBranch',account:'OTHER',branchCode:'P3638',shopName:'No'}});
+  assert.equal(response.error,'BRANCH_NOT_FOUND');assert.equal(locked,false);
+  response=c.doPost({parameter:{action:'renameBranch',account:'LAWSON',branchCode:'P3638',shopName:'=1+1'}});
+  assert.equal(response.ok,false);assert.equal(rows[1][headers.indexOf('shopName')],'Renamed');
+  if(headers.includes('route')) assert.equal(rows[1][headers.indexOf('route')],7);
 }
 console.log('PASS: GET branches, POST addBranch, duplicate rejection, legacy mutation rejection and legacy value preservation');
+
+console.log('PASS: rename only shopName, preserve identities, reject missing branch and invalid name');

@@ -32,15 +32,16 @@ class KeeperCaptureController(
         val json = JSONObject(job.payload)
         val account = json.getString("account")
         val branchCode = json.getString("branch")
-        val shop = if (json.isNull("shop")) repo.getBranch(account, branchCode)?.shopName ?: branchCode
-            else json.getString("shop")
+        val shop = repo.getBranch(account, branchCode)?.shopName
+            ?: if (json.isNull("shop")) branchCode else json.getString("shop")
         val branch = BranchEntity(account, branchCode, shop, null, null, null)
         val note = if (json.isNull("note")) null else json.getString("note")
         repo.saveCapturedPhoto(branch, job.sourcePath, note, false,
             jobId = json.getString("id"), capturedAt = job.capturedAt) { entity ->
             db.withTransaction {
                 check(jobs.get(job.sequence) != null)
-                check(db.photoDao().insertForTransfer(entity) != -1L) { "Duplicate photo ID" }
+                val latest = db.branchDao().getBranch(account, branchCode)?.shopName
+                check(db.photoDao().insertForTransfer(entity.copy(shopName = latest ?: entity.shopName)) != -1L) { "Duplicate photo ID" }
                 jobs.remove(job.sequence)
             }
         }

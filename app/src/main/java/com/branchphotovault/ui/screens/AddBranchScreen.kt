@@ -19,6 +19,8 @@ import com.branchphotovault.ui.components.GlassScaffold as Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.branchphotovault.ui.components.GlassDialog
 import androidx.compose.material3.DropdownMenuItem
 import com.branchphotovault.ui.components.GlassToolbar as TopAppBar
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +59,16 @@ fun AddBranchScreen(
         val branchCode = uiState.createdBranchCode ?: return@LaunchedEffect
         viewModel.consumeNavigation()
         onBranchSaved(account, branchCode)
+    }
+
+    uiState.duplicateBranch?.let { branch ->
+        GlassDialog(
+            onDismissRequest = viewModel::dismissDuplicate,
+            title = { Text("มีร้านนี้อยู่แล้ว") },
+            text = { Text("${branch.shopName}\n${branch.account} · ${branch.branchCode}\nไม่สามารถเพิ่มร้านซ้ำได้") },
+            confirmButton = { TextButton(onClick = viewModel::openDuplicate) { Text("เปิดโฟลเดอร์ร้าน") } },
+            dismissButton = { TextButton(onClick = viewModel::dismissDuplicate) { Text("ยกเลิก") } }
+        )
     }
 
     Scaffold(

@@ -145,7 +145,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
             }
         }
         fun sameMetadata(a: PhotoEntity, b: PhotoEntity): Boolean =
-            a.copy(localMainPath="",localThumbPath="") == b.copy(localMainPath="",localThumbPath="")
+            a.copy(localMainPath="",localThumbPath="",shopName="") == b.copy(localMainPath="",localThumbPath="",shopName="")
         fun validFiles(p: PhotoEntity): Boolean = listOf(p.localMainPath,p.localThumbPath).all {
             val f=File(it); f.isFile && f.length()>0
         }
@@ -243,6 +243,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
                         val inserted=db.photoDao().insertAllForTransfer(chunk)
                         check(inserted.size==chunk.size && inserted.all { it!=-1L }) { "Photo ID conflict during commit." }
                     }
+                    db.branchDao().refreshPhotoNames()
                 }
                 committed=true
                 File(folder,".pending").delete()
