@@ -9,8 +9,8 @@ import java.net.URLEncoder
 /** V1 store context. External input is a navigation request, never a write. */
 object StoreContextLink {
     private val accounts = setOf("7-ELEVEN","CJ MORE","LOTUS'S GO FRESH","MINI BIG C","TOPS","TOPS DAILY","JIFFY","LAWSON")
-    private val allowed = setOf("v","account","branchCode","source","project","sheet","storeId","shopName")
-    data class Request(val key: CanonicalBranchKey, val source: String?)
+    private val allowed = setOf("v","account","branchCode","source","project","sheet","storeId","shopName","requestId")
+    data class Request(val key: CanonicalBranchKey, val source: String?,val requestId:String?=null)
     fun parse(raw: String): Request? = runCatching {
         require(raw.length <= 4096)
         val uri = URI(raw)
@@ -21,7 +21,7 @@ object StoreContextLink {
             val kv = part.split('=',limit=2)
             require(kv.size == 2 && kv[0] in allowed && !fields.containsKey(kv[0]))
             val value = URLDecoder.decode(kv[1],"UTF-8")
-            require(value.length <= 512 && value.none { it.isISOControl() })
+            require(value.length <= 512 && value.none { it.isISOControl()||it=='\uFFFD' })
             fields[kv[0]] = value
         }
         require(fields["v"] == "1")
@@ -29,7 +29,11 @@ object StoreContextLink {
         require(key.account in accounts && key.branchCode.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,31}")))
         require(key.branchCode.any { it != '0' })
         if (key.account == "7-ELEVEN") require(key.branchCode.matches(Regex("[0-9]{5}")))
-        Request(key, fields["source"]?.takeIf { it in setOf("phantom-cvs","sme-cvs","ghostshift","keeper") })
+        val source=fields["source"]
+        require(source==null||source in setOf("phantom-cvs","sme-cvs","ghostshift","keeper"))
+        val requestId=fields["requestId"]
+        require(requestId==null||requestId.matches(Regex("[A-Za-z0-9_-]{8,80}")))
+        Request(key,source,requestId)
     }.getOrNull()
     fun create(account: String, code: String): String? {
         val key=KeeperBranchIdentity.canonical(account,code)

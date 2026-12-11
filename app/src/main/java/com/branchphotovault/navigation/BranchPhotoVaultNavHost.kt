@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import com.branchphotovault.ui.screens.PendingScreen
 import com.branchphotovault.ui.screens.DashboardNavigation
@@ -90,33 +92,48 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
     } }
     val locked=guards.isNotEmpty()
     var expiredRequest by rememberSaveable { mutableIntStateOf(0) }
-    var linkMessage by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    // Do not interrupt a camera, import, viewer or active branch with an external request.
+    var readyBranch by remember { mutableStateOf<Pair<String,String>?>(null) }
+    val latestIme=androidx.compose.runtime.rememberUpdatedState(imeVisible)
+    // Navigation only. Refuse to interrupt capture, selection, imports and unsaved edits.
     LaunchedEffect(incomingLink,route) {
-        val raw = incomingLink ?: return@LaunchedEffect
-        if (route == null) return@LaunchedEffect
-        if (route != Destination.BranchList.route || pager.settledPage!=0 || pager.isScrollInProgress || locked) {
-            linkMessage = "กลับไปหน้าสาขาก่อน แล้วเปิดลิงก์อีกครั้ง เพื่อไม่รบกวนงานที่กำลังทำ"
+        val raw=incomingLink?:return@LaunchedEffect
+        if(route==null)return@LaunchedEffect
+        val current=navController.currentBackStackEntry?:return@LaunchedEffect
+        // A cold NavHost entry and animated transitions must settle before navigating.
+        current.lifecycle.currentStateFlow.first { it==Lifecycle.State.RESUMED || it==Lifecycle.State.DESTROYED }
+        if(current.lifecycle.currentState!=Lifecycle.State.RESUMED){onLinkConsumed();return@LaunchedEffect}
+        val request=com.branchphotovault.integration.StoreContextLink.parse(raw)
+        fun reject(message:String){
             onLinkConsumed()
-            return@LaunchedEffect
+            android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
         }
-        val request = com.branchphotovault.integration.StoreContextLink.parse(raw)
-        val branch = request?.let { container.photoRepository.getBranch(it.key.account,it.key.branchCode) }
-        if (navController.currentDestination?.route != Destination.BranchList.route || pager.settledPage!=0 || pager.isScrollInProgress || guards.isNotEmpty()) { onLinkConsumed();return@LaunchedEffect }
-        if (branch == null) {
-            linkMessage = "ไม่พบสาขาที่ตรงกับลิงก์ กรุณาตรวจสอบรหัสหรือรีเฟรชรายการสาขา"
-        } else {
-            linkMessage = null
-            workSession.rememberBranch(branch.account,branch.branchCode)
-            navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)) { launchSingleTop=true }
+        if(request==null){reject("ลิงก์สาขาไม่ถูกต้อง");return@LaunchedEffect}
+        val currentRoute=current.destination.route
+        val currentKey=current.arguments?.let{args->
+            val account=args.getString("account")
+            val code=args.getString("branchCode")
+            if(account!=null&&code!=null)account to code else null
         }
+        val target=request.key.account to request.key.branchCode
+        if(currentRoute==Destination.BranchPreview.route&&currentKey==target){
+            onLinkConsumed();return@LaunchedEffect
+        }
+        fun safe():Boolean=navController.currentBackStackEntry==current&&current.lifecycle.currentState==Lifecycle.State.RESUMED&&guards.isEmpty()&&
+            !pager.isScrollInProgress&&!latestIme.value&&
+            (currentRoute==Destination.BranchList.route||
+                (currentRoute==Destination.BranchPreview.route&&currentKey!=null&&readyBranch==currentKey))
+        if(!safe()){reject("กรุณาทำงานเดิมให้เสร็จ แล้วเปิดสาขาจาก CVS อีกครั้ง");return@LaunchedEffect}
+        val branch=container.photoRepository.getBranch(target.first,target.second)
+        if(!safe()){reject("กรุณาทำงานเดิมให้เสร็จ แล้วเปิดสาขาจาก CVS อีกครั้ง");return@LaunchedEffect}
+        if(branch==null){reject("ไม่พบสาขา กรุณารีเฟรชรายการสาขา");return@LaunchedEffect}
+        focus.clearFocus();keyboard?.hide()
+        if(pager.settledPage!=0)pager.scrollToPage(0)
+        if(!safe()){reject("กรุณาเปิดลิงก์อีกครั้ง");return@LaunchedEffect}
+        workSession.rememberBranch(branch.account,branch.branchCode)
         onLinkConsumed()
-    }
-    linkMessage?.let { message ->
-        androidx.compose.material3.AlertDialog(onDismissRequest={linkMessage=null;onLinkConsumed()},
-            title={androidx.compose.material3.Text("เปิดสาขาจากลิงก์")},
-            text={androidx.compose.material3.Text(message)},
-            confirmButton={androidx.compose.material3.TextButton(onClick={linkMessage=null;onLinkConsumed()}) { androidx.compose.material3.Text("ตกลง") }})
+        navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)){
+            if(currentRoute==Destination.BranchPreview.route)popUpTo(Destination.BranchList.route){inclusive=false}
+        }
     }
     fun selectTab(target:String) {
         val index=tabs.indexOf(target)
@@ -260,8 +277,15 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
             }
             val captureStatus = container.captureController.queue.status.collectAsStateWithLifecycle().value
             val quickCapture by entry.savedStateHandle.getStateFlow("quick_capture",false).collectAsStateWithLifecycle()
+            val reportExternalReady=remember(account,branchCode){
+                { ready:Boolean ->
+                    val key=account to branchCode
+                    if(ready)readyBranch=key else if(readyBranch==key)readyBranch=null
+                }
+            }
             BranchPreviewScreen(
                 viewModel = viewModel,
+                onExternalReady=reportExternalReady,
                 captureStatus = captureStatus,
                 quickCapture = quickCapture,
                 onQuickCaptureConsumed = { entry.savedStateHandle["quick_capture"]=false },

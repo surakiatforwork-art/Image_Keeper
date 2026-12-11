@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
             BranchPhotoVaultTheme(darkTheme = useDark) {
                 CompositionLocalProvider(LocalAppContainer provides app.container) {
                     val request by incomingLink.collectAsStateWithLifecycle()
-                    BranchPhotoVaultApp(request) { incomingLink.value = null }
+                    BranchPhotoVaultApp(request) { incomingLink.compareAndSet(request,null) }
                 }
             }
         }
