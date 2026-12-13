@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import com.branchphotovault.ui.screens.PendingScreen
@@ -94,14 +95,23 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
     var expiredRequest by rememberSaveable { mutableIntStateOf(0) }
     var readyBranch by remember { mutableStateOf<Pair<String,String>?>(null) }
     val latestIme=androidx.compose.runtime.rememberUpdatedState(imeVisible)
-    // Navigation only. Refuse to interrupt capture, selection, imports and unsaved edits.
-    LaunchedEffect(incomingLink,route) {
-        val raw=incomingLink?:return@LaunchedEffect
-        if(route==null)return@LaunchedEffect
-        val current=navController.currentBackStackEntry?:return@LaunchedEffect
-        // A cold NavHost entry and animated transitions must settle before navigating.
-        current.lifecycle.currentStateFlow.first { it==Lifecycle.State.RESUMED || it==Lifecycle.State.DESTROYED }
-        if(current.lifecycle.currentState!=Lifecycle.State.RESUMED){onLinkConsumed();return@LaunchedEffect}
+    // Keep the latest request pending across lifecycle and navigation transitions.
+    // Never interrupt capture, selection, imports or an unsaved edit.
+    var waitingNotice by remember { mutableStateOf<String?>(null) }
+    var creationPrompt by remember { mutableStateOf<String?>(null) }
+    var creatingBranch by remember { mutableStateOf(false) }
+    var creationError by remember { mutableStateOf<String?>(null) }
+    var retiredBranch by remember { mutableStateOf<com.branchphotovault.data.repository.RetiredBranchException?>(null) }
+    var creationRevision by remember { mutableIntStateOf(0) }
+    val latestLink=androidx.compose.runtime.rememberUpdatedState(incomingLink)
+    val consumeLink=androidx.compose.runtime.rememberUpdatedState(onLinkConsumed)
+    LaunchedEffect(incomingLink,entry,creatingBranch,creationRevision) {
+        if(creatingBranch)return@LaunchedEffect
+        if(creationPrompt!=incomingLink){creationPrompt=null;creationError=null;retiredBranch=null}
+        if(creationPrompt!=null)return@LaunchedEffect
+        val raw=incomingLink?:run { waitingNotice=null; return@LaunchedEffect }
+        val current=entry?:return@LaunchedEffect
+        if(navController.currentBackStackEntry!=current)return@LaunchedEffect
         val request=com.branchphotovault.integration.StoreContextLink.parse(raw)
         fun reject(message:String){
             onLinkConsumed()
@@ -115,25 +125,143 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
             if(account!=null&&code!=null)account to code else null
         }
         val target=request.key.account to request.key.branchCode
+        fun notifyWaiting(){
+            if(waitingNotice!=raw){
+                waitingNotice=raw
+                android.widget.Toast.makeText(context,"จะเปิดสาขาจาก CVS เมื่อทำงานเดิมเสร็จ",android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        // A route change restarts this effect with the new entry. A destroyed
+        // entry is not a failed request; leave it pending for the next entry.
+        current.lifecycle.currentStateFlow.first {
+            it==Lifecycle.State.RESUMED || it==Lifecycle.State.DESTROYED
+        }
+        if(current.lifecycle.currentState!=Lifecycle.State.RESUMED||
+            navController.currentBackStackEntry!=current)return@LaunchedEffect
+
+        // Acknowledge only after the exact destination is the active, resumed
+        // entry. Repeated links to that branch do not push another screen.
         if(currentRoute==Destination.BranchPreview.route&&currentKey==target){
-            onLinkConsumed();return@LaunchedEffect
+            workSession.rememberBranch(target.first,target.second)
+            onLinkConsumed()
+            return@LaunchedEffect
         }
-        fun safe():Boolean=navController.currentBackStackEntry==current&&current.lifecycle.currentState==Lifecycle.State.RESUMED&&guards.isEmpty()&&
-            !pager.isScrollInProgress&&!latestIme.value&&
-            (currentRoute==Destination.BranchList.route||
-                (currentRoute==Destination.BranchPreview.route&&currentKey!=null&&readyBranch==currentKey))
-        if(!safe()){reject("กรุณาทำงานเดิมให้เสร็จ แล้วเปิดสาขาจาก CVS อีกครั้ง");return@LaunchedEffect}
-        val branch=container.photoRepository.getBranch(target.first,target.second)
-        if(!safe()){reject("กรุณาทำงานเดิมให้เสร็จ แล้วเปิดสาขาจาก CVS อีกครั้ง");return@LaunchedEffect}
-        if(branch==null){reject("ไม่พบสาขา กรุณารีเฟรชรายการสาขา");return@LaunchedEffect}
-        focus.clearFocus();keyboard?.hide()
-        if(pager.settledPage!=0)pager.scrollToPage(0)
-        if(!safe()){reject("กรุณาเปิดลิงก์อีกครั้ง");return@LaunchedEffect}
-        workSession.rememberBranch(branch.account,branch.branchCode)
-        onLinkConsumed()
-        navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)){
-            if(currentRoute==Destination.BranchPreview.route)popUpTo(Destination.BranchList.route){inclusive=false}
+        val dashboard=currentRoute==Destination.BranchList.route
+        val preview=currentRoute==Destination.BranchPreview.route&&currentKey!=null
+        if(!dashboard&&!preview){
+            notifyWaiting()
+            return@LaunchedEffect
         }
+        fun uiReady(requireImeHidden:Boolean):Boolean=guards.isEmpty()&&
+            !pager.isScrollInProgress&&(!requireImeHidden||!latestIme.value)&&
+            (dashboard||(preview&&readyBranch==currentKey))
+        fun safe(requireImeHidden:Boolean):Boolean=navController.currentBackStackEntry==current&&
+            current.lifecycle.currentState==Lifecycle.State.RESUMED&&uiReady(requireImeHidden)
+        suspend fun awaitSafe(requireImeHidden:Boolean):Boolean {
+            val state=current.lifecycle.currentStateFlow.combine(
+                androidx.compose.runtime.snapshotFlow { uiReady(requireImeHidden) }
+            ){lifecycle,ready->lifecycle to ready}.first { (lifecycle,ready)->
+                lifecycle==Lifecycle.State.DESTROYED||(lifecycle==Lifecycle.State.RESUMED&&ready)
+            }
+            return state.first!=Lifecycle.State.DESTROYED&&navController.currentBackStackEntry==current
+        }
+        if(guards.isNotEmpty()||(preview&&readyBranch!=currentKey))notifyWaiting()
+        while(true){
+            if(!awaitSafe(false))return@LaunchedEffect
+            if(!safe(false))continue
+            // Search focus may survive switching apps. Dismiss it only after
+            // confirming that the active screen has no protected work.
+            focus.clearFocus();keyboard?.hide()
+            if(!awaitSafe(true))return@LaunchedEffect
+            if(!safe(true))continue
+            val branch=container.photoRepository.getBranch(target.first,target.second)
+            if(!safe(true))continue
+            if(branch==null){
+                if(request.creationName==null){
+                    reject("ไม่พบสาขา หรือข้อมูลจาก CVS ไม่ครบ กรุณารีเฟรชรายการสาขา")
+                }else{
+                    creationError=null
+                    creationPrompt=raw
+                }
+                return@LaunchedEffect
+            }
+            if(dashboard&&pager.settledPage!=0)pager.scrollToPage(0)
+            if(!safe(true))continue
+            navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)){
+                if(currentRoute==Destination.BranchPreview.route)popUpTo(Destination.BranchList.route){inclusive=false}
+                launchSingleTop=true
+            }
+            // Do not consume here. The target entry acknowledges on RESUMED.
+            return@LaunchedEffect
+        }
+    }
+    val promptRaw=creationPrompt
+    val promptRequest=promptRaw?.let(com.branchphotovault.integration.StoreContextLink::parse)
+    if(promptRaw!=null&&promptRequest!=null&&(creatingBranch||promptRaw==incomingLink)){
+        val retired=retiredBranch
+        if(retired!=null){
+            fun resolve(pin:String?){
+                if(creatingBranch||latestLink.value!=promptRaw)return
+                creatingBranch=true;creationError=null
+                scope.launch {
+                    try{
+                        val branch=if(pin==null)container.branchRepository.openMergedBranch(checkNotNull(retired.target))
+                            else container.branchRepository.restoreBranch(promptRequest.key.account,promptRequest.key.branchCode,checkNotNull(promptRequest.creationName),checkNotNull(retired.operationId),pin)
+                        if(latestLink.value==promptRaw){
+                            retiredBranch=null;creationPrompt=null
+                            if(pin==null){
+                                consumeLink.value.invoke()
+                                navController.navigate(Destination.BranchPreview.createRoute(branch.account,branch.branchCode)){
+                                    popUpTo(Destination.BranchList.route){inclusive=false};launchSingleTop=true
+                                }
+                            }else creationRevision++
+                        }
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:Exception){creationError=e.message}
+                    finally{creatingBranch=false}
+                }
+            }
+            com.branchphotovault.ui.components.RestoreBranchDialog(promptRequest.key.account,promptRequest.key.branchCode,promptRequest.creationName.orEmpty(),retired,creatingBranch,creationError,
+                onDismiss={if(!creatingBranch&&latestLink.value==promptRaw){retiredBranch=null;creationPrompt=null;creationError=null;consumeLink.value.invoke()}},
+                onOpen={resolve(null)},onRestore={resolve(it)})
+        }else com.branchphotovault.ui.components.MissingBranchDialog(
+            request=promptRequest,
+            busy=creatingBranch,
+            error=creationError,
+            onDismiss={
+                if(!creatingBranch&&latestLink.value==promptRaw){
+                    creationPrompt=null;creationError=null
+                    consumeLink.value.invoke()
+                }
+            },
+            onCreate={
+                val name=promptRequest.creationName
+                if(!creatingBranch&&name!=null&&latestLink.value==promptRaw){
+                    creatingBranch=true
+                    creationError=null
+                    scope.launch {
+                        try {
+                            val branch=try {
+                                container.branchRepository.addBranch(promptRequest.key.account,promptRequest.key.branchCode,name)
+                            }catch(duplicate:com.branchphotovault.data.repository.DuplicateBranchException){
+                                duplicate.branch
+                            }
+                            check(branch.account==promptRequest.key.account&&branch.branchCode==promptRequest.key.branchCode)
+                            creationPrompt=null
+                            creationRevision++
+                        }catch(cancelled:kotlinx.coroutines.CancellationException){
+                            throw cancelled
+                        }catch(retired:com.branchphotovault.data.repository.RetiredBranchException){
+                            retiredBranch=retired;creationError=null
+                        }catch(error:Exception){
+                            creationError="บันทึกสาขาไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง"
+                        }finally{
+                            creatingBranch=false
+                        }
+                    }
+                }
+            }
+        )
     }
     fun selectTab(target:String) {
         val index=tabs.indexOf(target)
@@ -286,6 +414,9 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
             BranchPreviewScreen(
                 viewModel = viewModel,
                 onExternalReady=reportExternalReady,
+                onMergeBranch={
+                    navController.navigate(Destination.BranchMerge.createRoute(account,branchCode)) { launchSingleTop=true }
+                },
                 captureStatus = captureStatus,
                 quickCapture = quickCapture,
                 onQuickCaptureConsumed = { entry.savedStateHandle["quick_capture"]=false },
@@ -307,6 +438,24 @@ fun BranchPhotoVaultNavHost(incomingLink: String? = null, onLinkConsumed: () -> 
                 onCapturedPathConsumed = {
                     entry.savedStateHandle["captured_path"] = null
                     entry.savedStateHandle["captured_mirror_horizontally"] = false
+                }
+            )
+        }
+
+        composable(Destination.BranchMerge.route,arguments=listOf(
+            navArgument("account"){type=NavType.StringType},
+            navArgument("branchCode"){type=NavType.StringType}
+        )) { mergeEntry ->
+            com.branchphotovault.ui.screens.BranchMergeScreen(
+                account=mergeEntry.arguments?.getString("account").orEmpty(),
+                branchCode=mergeEntry.arguments?.getString("branchCode").orEmpty(),
+                onBack={navController.popBackStack()},
+                onMerged={a,b->
+                    workSession.rememberBranch(a,b)
+                    navController.navigate(Destination.BranchPreview.createRoute(a,b)){
+                        popUpTo(Destination.BranchList.route){inclusive=false}
+                        launchSingleTop=true
+                    }
                 }
             )
         }

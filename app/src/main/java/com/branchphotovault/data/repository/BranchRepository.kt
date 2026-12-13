@@ -16,15 +16,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class DuplicateBranchException(val branch: BranchEntity) : IllegalStateException("Branch already exists.")
+class RetiredBranchException(val operationId:String?,val target:com.branchphotovault.data.remote.BranchDto?):IllegalStateException("RETIRED_BRANCH")
 
 class BranchRepository(
     private val branchDao: BranchDao,
     private val photoDao: PhotoDao,
     private val service: AppsScriptService,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val mutationMutex:Mutex=Mutex(),
+    private val replayMerges:(suspend (List<com.branchphotovault.data.remote.MergeReceipt>,List<com.branchphotovault.data.remote.RestoreReceipt>)->Unit)?=null,
+    private val restoreApi:com.branchphotovault.data.remote.RestoreApi?=null
 ) {
-
-    private val mutationMutex = Mutex()
 
     fun observeBranches(
         searchText: String,
@@ -47,17 +49,21 @@ class BranchRepository(
         return branchDao.observeBranch(account = key.account, branchCode = key.branchCode)
     }
 
-    suspend fun syncBranches(): Int = mutationMutex.withLock {
+    suspend fun syncBranches(): Int = mutationMutex.withLock { syncLocked() }
+    private suspend fun syncLocked():Int {
         val baseUrl = requireConfiguredBaseUrl()
-        val response = service.branches(url = baseUrl)
+        val initial=service.branches(url=baseUrl)
+        val response=if(initial.ok&&initial.identityVersion==1)service.branches(url=baseUrl,identityVersion=2) else initial
         if (!response.ok) {
             throw IllegalStateException(response.requireOkMessage())
         }
 
         val entities = KeeperBranchIdentity.mergeBranches(response.items.map { dto -> dto.toEntity(response.updatedAt ?: DateTimeUtils.nowFormatted()) })
+        if(replayMerges!=null)replayMerges.invoke(response.merges,response.restores)
+        else check(response.merges.isEmpty()&&response.restores.isEmpty()){"Merge-aware client required"}
         branchDao.replaceAll(entities)
         settingsRepository.setLastSyncAt(System.currentTimeMillis())
-        entities.size
+        return entities.size
     }
 
     suspend fun addBranch(
@@ -85,7 +91,14 @@ class BranchRepository(
             branchCode = normalizedBranchCode,
             shopName = normalizedShopName
         )
+        if(response.restoreRevision>0&&(response.ok||response.error=="DUPLICATE_BRANCH")){
+            syncLocked()
+            val branch=requireNotNull(branchDao.getBranch(normalizedAccount,normalizedBranchCode)){"RESTORE_SYNC_REQUIRED"}
+            if(!response.ok)throw DuplicateBranchException(branch)
+            return@withLock branch
+        }
         if (!response.ok) {
+            if(response.error=="RETIRED_BRANCH")throw RetiredBranchException(response.retiredOperationId,response.mergedInto)
             if (response.error == "DUPLICATE_BRANCH") {
                 val duplicate = response.item?.toEntity(response.updatedAt)
                     ?.let { KeeperBranchIdentity.mergeBranches(listOf(it)).single() }
@@ -109,6 +122,29 @@ class BranchRepository(
         )
         branchDao.upsertAndRefresh(entity)
         entity
+    }
+
+    suspend fun restoreBranch(account:String,branchCode:String,shopName:String,retirement:String,pin:String):BranchEntity=mutationMutex.withLock {
+        require(pin.matches(Regex("[0-9]{6}"))&&retirement.matches(Regex("[a-f0-9]{64}")))
+        val k=KeeperBranchIdentity.canonical(account,branchCode)
+        val name=KeeperBranchIdentity.cleanShopName(k.account,k.branchCode,shopName)
+        val url=requireConfiguredBaseUrl()
+        val endpoint=java.net.URI(url)
+        require(endpoint.scheme=="https"&&endpoint.host=="script.google.com"&&endpoint.userInfo==null)
+        syncLocked()
+        branchDao.getBranch(k.account,k.branchCode)?.let { return@withLock it }
+        check(photoDao.getAllForTransfer().none { KeeperBranchIdentity.canonical(it.account,it.branchCode)==k }){"RESTORE_LOCAL_PHOTOS_REMAIN"}
+        val id=java.util.UUID.randomUUID().toString().replace("-","")+java.util.UUID.randomUUID().toString().replace("-","")
+        val response=checkNotNull(restoreApi).restore(url,operationId=id,retiredOperationId=retirement,account=k.account,code=k.branchCode,name=name,pin=pin)
+        if(!response.ok&&response.error!="DUPLICATE_BRANCH")throw IllegalStateException(response.requireOkMessage())
+        syncLocked()
+        requireNotNull(branchDao.getBranch(k.account,k.branchCode)){"RESTORE_SYNC_REQUIRED"}
+    }
+
+    suspend fun openMergedBranch(target:com.branchphotovault.data.remote.BranchDto):BranchEntity=mutationMutex.withLock {
+        syncLocked()
+        val k=KeeperBranchIdentity.canonical(target.account,target.branchCode)
+        requireNotNull(branchDao.getBranch(k.account,k.branchCode)){"RESTORE_SYNC_REQUIRED"}
     }
 
     suspend fun renameBranch(account: String, branchCode: String, shopName: String): BranchEntity = mutationMutex.withLock {

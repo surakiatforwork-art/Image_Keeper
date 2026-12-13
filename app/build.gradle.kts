@@ -14,8 +14,8 @@ android {
         applicationId = "com.branchphotovault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 96
-        versionName = "1.5.1"
+        versionCode = 101
+        versionName = "1.5.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -62,8 +62,9 @@ android {
 }
 
 dependencies {
-    implementation("com.google.mediapipe:tasks-vision:0.10.21")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // 16 KiB ELF-compatible native runtime dependencies; verified in packaged APK.
+    implementation("com.google.mediapipe:tasks-vision:0.10.26.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
 
     implementation(composeBom)

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -122,13 +123,15 @@ private fun GallerySortChoice(label: String, selected: Boolean, onClick: () -> U
 fun GalleryViewOptionsMenu(
     config: GalleryViewConfig,
     onLayoutChange: (GalleryLayout) -> Unit,
-    onColumnsChange: (Int) -> Unit
+    onColumnsChange: (Int) -> Unit,
+    mergeEnabled: Boolean,
+    onMergeBranch: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "เพิ่มเติม: มุมมองภาพและจำนวนคอลัมน์")
+            Icon(Icons.Outlined.MoreVert, contentDescription = "เพิ่มเติม: มุมมองภาพและจัดการสาขา")
         }
         DropdownMenu(
             expanded = expanded,
@@ -204,6 +207,21 @@ fun GalleryViewOptionsMenu(
                     }
                 }
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = scheme.outlineVariant
+            )
+            DropdownMenuItem(
+                text = { Text("รวมสาขา") },
+                leadingIcon = {
+                    Icon(Icons.Rounded.CallMerge, contentDescription = null, modifier = Modifier.size(20.dp))
+                },
+                enabled = mergeEnabled,
+                onClick = {
+                    expanded = false
+                    onMergeBranch()
+                }
+            )
         }
     }
 }

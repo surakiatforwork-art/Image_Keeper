@@ -61,6 +61,10 @@ fun AddBranchScreen(
         onBranchSaved(account, branchCode)
     }
 
+    uiState.retiredBranch?.let { retired ->
+        com.branchphotovault.ui.components.RestoreBranchDialog(uiState.account,uiState.branchCode,uiState.shopName,retired,
+            uiState.isSubmitting,uiState.restoreError,viewModel::dismissRestore,{viewModel.resolveRetired(null)},viewModel::resolveRetired)
+    }
     uiState.duplicateBranch?.let { branch ->
         GlassDialog(
             onDismissRequest = viewModel::dismissDuplicate,

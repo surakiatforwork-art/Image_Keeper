@@ -60,12 +60,7 @@ class AppContainer(context: Context) {
     }.distinctUntilChanged()
     val appsScriptService: AppsScriptService = retrofit.create(AppsScriptService::class.java)
 
-    val branchRepository = BranchRepository(
-        branchDao = database.branchDao(),
-        photoDao = database.photoDao(),
-        service = appsScriptService,
-        settingsRepository = settingsRepository
-    )
+    private val branchMutationMutex=kotlinx.coroutines.sync.Mutex()
 
     val photoRepository = PhotoRepository(
         photoDao = database.photoDao(),
@@ -77,6 +72,12 @@ class AppContainer(context: Context) {
     )
 
     val branchProfiles=com.branchphotovault.data.repository.BranchProfileRepository(appContext,database.branchDao())
+    internal val branchMergeRepository=com.branchphotovault.data.repository.BranchMergeRepository(
+        appContext,database,photoRepository,branchProfiles,settingsRepository,
+        retrofit.create(com.branchphotovault.data.remote.MergeApi::class.java),branchMutationMutex)
+    val branchRepository=BranchRepository(database.branchDao(),database.photoDao(),appsScriptService,
+        settingsRepository,branchMutationMutex,branchMergeRepository::replay,
+        retrofit.create(com.branchphotovault.data.remote.RestoreApi::class.java))
     val pendingRepository=com.branchphotovault.data.repository.PendingPhotoRepository(appContext,database)
     val captureController by lazy { com.branchphotovault.data.repository.KeeperCaptureController(appContext,database,photoRepository,pendingRepository) }
 

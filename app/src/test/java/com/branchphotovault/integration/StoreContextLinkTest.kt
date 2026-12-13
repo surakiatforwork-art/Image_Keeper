@@ -17,6 +17,16 @@ class StoreContextLinkTest {
         assertNull(StoreContextLink.parse(raw.replace("abc12345","?")))
         assertNull(StoreContextLink.parse(raw.replace("phantom-cvs","invalid")))
     }
+    @Test fun creationRequiresValidCvsNameButLegacyNavigationStillWorks() {
+        val base="imagekeeper://branch?v=1&account=7-ELEVEN&branchCode=497&source=sme-cvs"
+        assertNull(StoreContextLink.parse(base)!!.creationName)
+        val named=base+"&shopName="+java.net.URLEncoder.encode("00497 หมู่บ้านกฤษดานคร","UTF-8")
+        assertEquals("หมู่บ้านกฤษดานคร",StoreContextLink.parse(named)!!.creationName)
+        assertNull(StoreContextLink.parse(base+"&shopName=%3D1%2B1")!!.creationName)
+        assertNull(StoreContextLink.parse(base+"&shopName=%23VALUE%21")!!.creationName)
+        assertNull(StoreContextLink.parse(named.replace("sme-cvs","keeper"))!!.creationName)
+        assertNull(StoreContextLink.parse(base+"&shopName=+")!!.creationName)
+    }
     @Test fun rejectInvalidAndAmbiguous() {
         assertNull(StoreContextLink.create("CJ MORE","#VALUE!"))
         assertNull(StoreContextLink.create("7-ELEVEN","0"))

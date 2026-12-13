@@ -28,7 +28,7 @@ for (const headers of [['account','branchCode','shopName'],['account','branchCod
       setNumberFormat:f=>{assert.equal(locked,true);assert.equal(f,'@');formatted.add(r+':'+col);},
       setValues:v=>{assert.equal(locked,true);assert.ok(formatted.has(r+':'+(headers.indexOf('branchCode')+1)));rows[r-1]=v[0];}}),
     getMaxRows:()=>100, insertRowsAfter:()=>{throw Error('unexpected expansion');},
-    getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock'}),getName:()=> 'GBKK4_List'};
+    getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock',getSheetByName:()=>null}),getName:()=> 'GBKK4_List'};
   c.getSheet_=()=>sheet;
   c.SpreadsheetApp={flush:()=>assert.equal(locked,true)};
   c.formatDateTime_=()=> '2026-12-10T00:00:00Z';

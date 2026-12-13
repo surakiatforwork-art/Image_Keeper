@@ -34,7 +34,7 @@ function fixture(headers) {
         assert.equal(typeof v[0][headers.indexOf('branchCode')],'string');rows[r-1]=v[0].slice();},
       setValue:v=>{assert.equal(locked,true);rows[r-1][col-1]=v;}
     }),
-    getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock'}),getName:()=> 'GBKK4_List'
+    getParent:()=>({getName:()=> 'Mock',getId:()=> 'mock',getSheetByName:()=>null}),getName:()=> 'GBKK4_List'
   };
   c.getSheet_=()=>sheet;
   c.formatDateTime_=()=> '2026-12-10T00:00:00Z';

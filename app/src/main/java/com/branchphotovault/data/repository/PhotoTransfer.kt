@@ -30,7 +30,7 @@ data class TransferFilter(val from: LocalDate? = null, val through: LocalDate? =
     }
 }
 
-data class TransferManifest(val format: String, val photos: List<PhotoEntity>, val branches: List<BranchEntity>)
+data class TransferManifest(val format: String, val photos: List<PhotoEntity>, val branches: List<BranchEntity>, val restoreMarkers:List<String> = emptyList())
 data class TransferResult(val imported: Int, val skipped: Int, val conflicts: Int = 0, val filtered: Int = 0)
 
 class PhotoTransfer internal constructor(context: Context, private val db: AppDatabase, private val storageRoot: File) {
@@ -45,13 +45,15 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
 
     private fun parseManifest(bytes: ByteArray): TransferManifest {
         val meta = requireNotNull(adapter.fromJson(bytes.toString(Charsets.UTF_8)))
-        require(meta.format == FORMAT && meta.photos.size in 1..100_000 &&
+        require((meta.format == FORMAT || meta.format == RESTORE_FORMAT) && meta.photos.size in 1..100_000 &&
             meta.photos.map { it.id }.toSet().size == meta.photos.size) { "Invalid Keeper archive." }
         require(meta.photos.all { it.id.isNotBlank() && it.account.isNotBlank() && it.branchCode.isNotBlank() && it.createdAt > 0 }) {
             "Invalid photo metadata."
         }
         require(meta.branches.size <= 100_000 && meta.branches.all { it.account.isNotBlank() && it.branchCode.isNotBlank() } &&
             meta.branches.map { it.account to it.branchCode }.toSet().size == meta.branches.size) { "Invalid branch metadata." }
+        require(meta.restoreMarkers.size<=100_000 && meta.restoreMarkers.distinct().size==meta.restoreMarkers.size && meta.restoreMarkers.all { it.matches(Regex("restore:[a-f0-9]{64}")) } &&
+            (meta.format==RESTORE_FORMAT)==meta.restoreMarkers.isNotEmpty()) { "Invalid restore-generation metadata." }
         val branches = KeeperBranchIdentity.mergeBranches(meta.branches)
         val byKey = branches.associateBy { it.account to it.branchCode }
         val photos = meta.photos.map { photo ->
@@ -70,7 +72,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
 
     suspend fun export(uri: Uri, filter: TransferFilter, onProgress: (BackupProgress) -> Unit = {}): Int = withContext(Dispatchers.IO) {
         // One consistent metadata snapshot, without holding a DB lock during I/O.
-        val (photos, branches) = db.withTransaction {
+        val (photos, branches, restoreMarkers) = db.withTransaction {
             require(db.pendingPhotos().count()==0 && db.captureJobs().all().isEmpty()) {
                 "มีภาพรอจัดเก็บหรือรอประมวลผล กรุณาจัดเก็บเข้าสาขาก่อนสำรอง ZIP"
             }
@@ -81,9 +83,9 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
                 branchMap[photo.account to photo.branchCode]
                     ?: BranchEntity(photo.account, photo.branchCode, photo.shopName, photo.routeAtCapture, null, null)
             }
-            selected to branchList
+            Triple(selected,branchList,db.mergeLocal().restoreMarkers())
         }
-        val manifest = TransferManifest(FORMAT, photos.map { it.copy(localMainPath = "", localThumbPath = "") }, branches)
+        val manifest = TransferManifest(if(restoreMarkers.isEmpty())FORMAT else RESTORE_FORMAT, photos.map { it.copy(localMainPath = "", localThumbPath = "") }, branches,restoreMarkers)
         val bytes = adapter.toJson(manifest).toByteArray(Charsets.UTF_8)
         require(bytes.size <= 32*1024*1024 && photos.size <= 100_000) { "Backup exceeds supported import limits." }
         val images = photos.map { photo ->
@@ -179,6 +181,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
             lateinit var meta: TransferManifest
             BackupZipReader(requireNotNull(app.contentResolver.openInputStream(uri)), ::check).use { reader ->
                 meta = parseManifest(reader.manifest())
+                requireMatchingRestoreHistory(meta.restoreMarkers)
                 val total = meta.photos.size
                 fun publish(processed: Int) = onProgress(BackupProgress(processed,total,reader.bytesRead,totalBytes,
                     staged=added.size,skipped=skipped,conflicts=conflicts,filtered=filtered))
@@ -242,6 +245,7 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
                 db.withTransaction {
                     // Recheck selected existing IDs: a concurrent deletion must not
                     // turn a skipped photo into an undetected missing restore.
+                    requireMatchingRestoreHistory(meta.restoreMarkers)
                     val current=db.photoDao().getAllForTransfer().associateBy { it.id }
                     require(duplicates.all { current[it.id] == it }) { "Existing photos changed during restore. Retry." }
                     require(added.none { db.pendingPhotos().get(it.id)!=null }) { "มีภาพรอจัดเก็บที่ใช้ ID เดียวกัน" }
@@ -275,5 +279,13 @@ class PhotoTransfer internal constructor(context: Context, private val db: AppDa
         }
     }
 
-    private companion object { const val FORMAT = "image-keeper-transfer-v1" }
+    private suspend fun requireMatchingRestoreHistory(markers:List<String>){
+        require(db.mergeLocal().restoreMarkers().toSet()==markers.toSet()) {
+            "ประวัติการสร้างสาขากลับมาไม่ตรงกับไฟล์สำรอง กรุณาซิงค์ทั้งสองเครื่องและส่งออกไฟล์ใหม่ เพื่อป้องกันภาพเข้าผิดสาขา"
+        }
+    }
+    private companion object {
+        const val FORMAT = "image-keeper-transfer-v1"
+        const val RESTORE_FORMAT = "image-keeper-transfer-v2"
+    }
 }

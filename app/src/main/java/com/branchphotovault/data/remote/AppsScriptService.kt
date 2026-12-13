@@ -20,7 +20,7 @@ interface AppsScriptService {
     suspend fun branches(
         @Url url: String,
         @Query("action") action: String = AppConfig.ACTION_BRANCHES,
-        @Query("identityVersion") identityVersion: Int = 2
+        @Query("identityVersion") identityVersion: Int = 3
     ): BranchesResponse
 
     @FormUrlEncoded
@@ -31,7 +31,7 @@ interface AppsScriptService {
         @Field("account") account: String,
         @Field("branchCode") branchCode: String,
         @Field("shopName") shopName: String,
-        @Field("identityVersion") identityVersion: Int = 2
+        @Field("identityVersion") identityVersion: Int = 3
     ): MutationResponse
 
     @FormUrlEncoded
@@ -42,7 +42,7 @@ interface AppsScriptService {
         @Field("account") account: String,
         @Field("branchCode") branchCode: String,
         @Field("shopName") shopName: String,
-        @Field("identityVersion") identityVersion: Int = 2
+        @Field("identityVersion") identityVersion: Int = 3
     ): MutationResponse
 
 }

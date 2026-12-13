@@ -107,7 +107,8 @@ fun BranchPreviewScreen(
     onRetryCaptures: () -> Unit = {},
     quickCapture: Boolean = false,
     onQuickCaptureConsumed: () -> Unit = {},
-    onExternalReady:(Boolean)->Unit={}
+    onExternalReady:(Boolean)->Unit={},
+    onMergeBranch:()->Unit={}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val galleryViewConfig by viewModel.galleryViewConfig.collectAsStateWithLifecycle()
@@ -377,7 +378,9 @@ fun BranchPreviewScreen(
                         GalleryViewOptionsMenu(
                             config = galleryViewConfig,
                             onLayoutChange = viewModel::setGalleryLayout,
-                            onColumnsChange = viewModel::setGalleryColumns
+                            onColumnsChange = viewModel::setGalleryColumns,
+                            mergeEnabled = externalReady,
+                            onMergeBranch = onMergeBranch
                         )
                     }
                 }

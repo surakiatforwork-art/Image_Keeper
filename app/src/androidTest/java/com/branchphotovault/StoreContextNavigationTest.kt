@@ -30,8 +30,10 @@ class StoreContextNavigationTest {
         val before=runBlocking { db.branchDao().getAllForTransfer().toSet() }
         val photos=runBlocking { db.photoDao().getAllForTransfer().toSet() }
         check(rows.none { r -> before.any { it.account==r.account&&it.branchCode==r.branchCode } })
-        fun send(account:String,source:String,id:String,branchCode:String=code,version:String="1") {
-            val intent=Intent(Intent.ACTION_VIEW,Uri.parse("imagekeeper://branch?v="+version+"&source="+source+"&requestId="+id+"&account="+Uri.encode(account)+"&branchCode="+branchCode))
+        fun send(account:String,source:String,id:String,branchCode:String=code,version:String="1",shopName:String?=null) {
+            val raw="imagekeeper://branch?v="+version+"&source="+source+"&requestId="+id+"&account="+Uri.encode(account)+"&branchCode="+branchCode+
+                (shopName?.let{"&shopName="+Uri.encode(it)}?:"")
+            val intent=Intent(Intent.ACTION_VIEW,Uri.parse(raw))
                 .setPackage(ctx.packageName).addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             assertNotNull(intent.resolveActivity(ctx.packageManager))
@@ -51,7 +53,9 @@ class StoreContextNavigationTest {
             fail("Timed out: "+label+" visible="+texts())
         }
         fun await(account:String){
-            waitFor(account+" branch"){texts().contains(account+" · "+code)}
+            waitFor(account+" branch"){
+                texts().contains(account+" · "+code)&&session.lastBranch()==(account to code)
+            }
             assertFalse(texts().contains("คัดลอก Deep Link"))
             assertEquals(account to code,session.lastBranch())
         }
@@ -61,7 +65,18 @@ class StoreContextNavigationTest {
                 assertEquals(photos,db.photoDao().getAllForTransfer().toSet())
             }
         }
+        fun clickText(label:String) {
+            var node=nodes().firstOrNull { it.text?.toString()==label }
+            assertNotNull(label,node)
+            while(node!=null&&!node.isClickable)node=node.parent
+            assertTrue(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true)
+        }
+        val added=BranchEntity("TOPS",code+"_new","CVS new fixture",null,null,null)
+        val settings=com.branchphotovault.data.repository.SettingsRepository(ctx)
+        val priorUrl=runBlocking { settings.getBaseUrl() }
         try {
+            // Guard QA against accidental production writes even if a fixture is absent.
+            runBlocking { settings.setBaseUrl("YOUR_APPS_SCRIPT_WEB_APP_URL_HERE") }
             runBlocking { db.branchDao().insertAllForTransfer(rows) }
             session.clearBranch()
             send("TOPS","phantom-cvs","keeper-test-a")
@@ -85,14 +100,42 @@ class StoreContextNavigationTest {
             SystemClock.sleep(1300)
             assertTrue("Draft must not be interrupted",texts().contains("แก้ไขข้อมูลสาขา"))
             assertEquals("TOPS DAILY" to code,session.lastBranch())
+            // The same request must open automatically after the protected draft ends.
+            var cancel=nodes().firstOrNull { it.text?.toString()=="ยกเลิก" }
+            assertNotNull("Cancel edit",cancel)
+            while(cancel!=null&&!cancel.isClickable)cancel=cancel.parent
+            assertTrue(cancel?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true)
+            await("TOPS")
             assertUnchanged()
+            send("TOPS","sme-cvs","keeper-create-cancel",branchCode=added.branchCode,shopName=added.shopName)
+            waitFor("creation popup"){texts().contains("ไม่พบสาขานี้")&&texts().contains(added.shopName)}
+            clickText("ยังก่อน")
+            waitFor("dismissed"){!texts().contains("ไม่พบสาขานี้")}
+            assertUnchanged()
+            send("TOPS","phantom-cvs","keeper-create-duplicate",branchCode=added.branchCode,shopName=added.shopName)
+            waitFor("creation popup again"){texts().contains("ไม่พบสาขานี้")}
+            // A rejected write must keep the prompt and offer retry.
+            clickText("สร้างโฟลเดอร์")
+            waitFor("retry after failed write"){texts().contains("ลองอีกครั้ง")}
+            assertUnchanged()
+            // Simulate a concurrent sync making this branch available. No live Sheet call.
+            assertNotEquals(-1L,runBlocking { db.branchDao().insertForTransfer(added) })
+            clickText("ลองอีกครั้ง")
+            waitFor("existing branch opened"){
+                texts().contains(added.account+" · "+added.branchCode)&&session.lastBranch()==(added.account to added.branchCode)
+            }
+            runBlocking {
+                assertEquals(before+rows+added,db.branchDao().getAllForTransfer().toSet())
+                assertEquals(photos,db.photoDao().getAllForTransfer().toSet())
+            }
         }finally {
             // Only synthetic fixture identities; never clear a user's database.
             runBlocking {
-                for(row in rows) db.openHelper.writableDatabase.execSQL(
+                for(row in rows+added) db.openHelper.writableDatabase.execSQL(
                     "DELETE FROM branches WHERE account=? AND branchCode=? AND shopName=? AND NOT EXISTS (SELECT 1 FROM photos WHERE account=? AND branchCode=?)",
                     arrayOf(row.account,row.branchCode,row.shopName,row.account,row.branchCode))
             }
+            runBlocking { settings.setBaseUrl(priorUrl) }
             if(prior==null)session.clearBranch() else session.rememberBranch(prior.first,prior.second)
         }
     }

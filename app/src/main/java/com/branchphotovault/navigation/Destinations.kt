@@ -19,6 +19,10 @@ sealed class Destination(val route: String) {
         }
     }
 
+    data object BranchMerge : Destination("branch_merge/{account}/{branchCode}") {
+        fun createRoute(account:String,branchCode:String)="branch_merge/"+Uri.encode(account)+"/"+Uri.encode(branchCode)
+    }
+
     data object PhotoViewer : Destination("photo_viewer/{account}/{branchCode}/{photoId}") {
         fun createRoute(account: String, branchCode: String, photoId: String): String {
             return "photo_viewer/${Uri.encode(account)}/${Uri.encode(branchCode)}/${Uri.encode(photoId)}"

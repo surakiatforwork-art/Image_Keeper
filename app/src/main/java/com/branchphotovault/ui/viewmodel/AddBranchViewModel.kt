@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.branchphotovault.data.repository.BranchRepository
 import com.branchphotovault.data.repository.DuplicateBranchException
+import com.branchphotovault.data.repository.RetiredBranchException
 import com.branchphotovault.data.local.BranchEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +21,8 @@ data class AddBranchUiState(
     val isSubmitting: Boolean = false,
     val message: String? = null,
     val duplicateBranch: BranchEntity? = null,
+    val retiredBranch:RetiredBranchException?=null,
+    val restoreError:String?=null,
     val createdAccount: String? = null,
     val createdBranchCode: String? = null
 )
@@ -47,7 +50,7 @@ class AddBranchViewModel(
 
     fun submit() {
         val snapshot = _uiState.value
-        if (snapshot.isSubmitting) return
+        if (snapshot.isSubmitting||snapshot.retiredBranch!=null) return
         if (snapshot.account !in ACCOUNTS || snapshot.branchCode.isBlank() || snapshot.shopName.isBlank()) {
             _uiState.update { it.copy(message = "Choose an Account, then enter branch code and shop name.") }
             return
@@ -69,6 +72,8 @@ class AddBranchViewModel(
                         createdBranchCode = branch.branchCode
                     )
                 }
+            } catch (retired:RetiredBranchException){
+                _uiState.update { it.copy(isSubmitting=false,retiredBranch=retired,restoreError=null) }
             } catch (duplicate: DuplicateBranchException) {
                 _uiState.update { it.copy(isSubmitting = false, duplicateBranch = duplicate.branch) }
             } catch (cancelled: CancellationException) {
@@ -82,6 +87,21 @@ class AddBranchViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun dismissRestore(){if(!_uiState.value.isSubmitting)_uiState.update{it.copy(retiredBranch=null,restoreError=null)}}
+    fun resolveRetired(pin:String?){
+        val s=_uiState.value;val retired=s.retiredBranch?:return
+        if(s.isSubmitting)return
+        _uiState.update{it.copy(isSubmitting=true,restoreError=null)}
+        viewModelScope.launch {
+            try{
+                val branch=if(pin==null)branchRepository.openMergedBranch(checkNotNull(retired.target))
+                    else branchRepository.restoreBranch(s.account,s.branchCode,s.shopName,checkNotNull(retired.operationId),pin)
+                _uiState.update{it.copy(isSubmitting=false,retiredBranch=null,createdAccount=branch.account,createdBranchCode=branch.branchCode)}
+            }catch(e:CancellationException){_uiState.update{it.copy(isSubmitting=false)};throw e}
+            catch(e:Exception){_uiState.update{it.copy(isSubmitting=false,restoreError=e.message)}}
         }
     }
 

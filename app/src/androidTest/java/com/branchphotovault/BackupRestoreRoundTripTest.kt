@@ -64,6 +64,16 @@ class BackupRestoreRoundTripTest {
             assertEquals(0,second.conflicts)
             assertEquals(0,second.imported)
             assertArrayEquals(bytes,archive.readBytes())
+            val marker=com.branchphotovault.data.local.MergeLocalState("restore:"+"c".repeat(64),false)
+            source.mergeLocal().put(marker)
+            val newer=Uri.fromFile(File(root,"new-generation.zip"))
+            assertEquals(3,exporter.export(newer,TransferFilter()))
+            assertTrue(runCatching{importer.import(newer,TransferFilter())}.isFailure)
+            assertEquals(rows,target.photoDao().getAllForTransfer().sortedBy{it.id})
+            target.mergeLocal().put(marker)
+            assertTrue(runCatching{importer.import(uri,TransferFilter())}.isFailure)
+            assertEquals(3,importer.import(newer,TransferFilter()).skipped)
+            assertEquals(rows,target.photoDao().getAllForTransfer().sortedBy{it.id})
         } finally { source.close(); target.close(); root.deleteRecursively() }
     }
 

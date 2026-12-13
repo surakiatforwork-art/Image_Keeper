@@ -90,6 +90,32 @@ class BranchProfileRepository(
             files.value=files.value-id
         }
     }
+    /** Called only after the gallery transaction commits; old profile bytes remain until the target is durable. */
+    internal suspend fun applyMergeProfile(a:com.branchphotovault.data.model.CanonicalBranchKey,
+        b:com.branchphotovault.data.model.CanonicalBranchKey,target:com.branchphotovault.data.model.CanonicalBranchKey,
+        source:Int)=withContext(Dispatchers.IO){
+        mutex.withLock {
+            loadLocked()
+            val targetId=key(target.account,target.branchCode)
+            val sourceId=when(source){0->key(a.account,a.branchCode);1->key(b.account,b.branchCode);else->null}
+            val input=sourceId?.let{File(root,it+".jpg")}
+            val targetFile=File(root,targetId+".jpg")
+            if(sourceId!=targetId){
+                if(input?.isFile==true){
+                    check(root.isDirectory||root.mkdirs())
+                    val atomic=AtomicFile(targetFile)
+                    val out=atomic.startWrite()
+                    try{input.inputStream().use{it.copyTo(out)};atomic.finishWrite(out)}
+                    catch(e:Throwable){atomic.failWrite(out);throw e}
+                    files.value=files.value+(targetId to maxOf(System.currentTimeMillis(),(files.value[targetId]?:0L)+1))
+                }else {
+                    AtomicFile(targetFile).delete()
+                    files.value=files.value-targetId
+                }
+            }
+            // Retain retired profile originals as recovery copies; they are no longer listed.
+        }
+    }
     private fun decode(uri:Uri):Bitmap {
         require(uri.scheme=="content"||uri.scheme=="file"){"ไม่รองรับแหล่งภาพ"}
         if(Build.VERSION.SDK_INT>=28) {

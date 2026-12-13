@@ -72,6 +72,9 @@ abstract class BranchDao {
     @Upsert
     abstract suspend fun upsertAll(branches: List<BranchEntity>)
 
+    @Query("DELETE FROM branches WHERE account=:account AND branchCode=:branchCode")
+    abstract suspend fun deleteIdentity(account:String,branchCode:String):Int
+
     @Query("DELETE FROM branches")
     abstract suspend fun deleteAll()
 

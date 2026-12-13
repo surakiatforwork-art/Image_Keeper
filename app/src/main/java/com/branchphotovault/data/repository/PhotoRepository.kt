@@ -41,6 +41,8 @@ class PhotoRepository(
     private val fileStorageManager = FileStorageManager(context)
     private val photoMutex = Mutex()
 
+    internal suspend fun <T> withExclusivePhotoWork(block:suspend ()->T):T=serializedPhotoWork(block)
+
     private suspend fun <T> serializedPhotoWork(block: suspend () -> T): T =
         withContext(Dispatchers.IO) { photoMutex.withLock { block() } }
 

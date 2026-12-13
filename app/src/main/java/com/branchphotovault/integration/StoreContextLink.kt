@@ -6,11 +6,17 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
-/** V1 store context. External input is a navigation request, never a write. */
+/** V1 store context. External input alone never writes; creation requires explicit user consent. */
 object StoreContextLink {
     private val accounts = setOf("7-ELEVEN","CJ MORE","LOTUS'S GO FRESH","MINI BIG C","TOPS","TOPS DAILY","JIFFY","LAWSON")
     private val allowed = setOf("v","account","branchCode","source","project","sheet","storeId","shopName","requestId")
-    data class Request(val key: CanonicalBranchKey, val source: String?,val requestId:String?=null)
+    data class Request(val key: CanonicalBranchKey, val source: String?,val requestId:String?=null,val shopName:String?=null) {
+        // Source is descriptive, not authentication. A write always needs explicit consent.
+        val creationName: String? get() = shopName?.let {
+            KeeperBranchIdentity.cleanShopName(key.account,key.branchCode,it)
+        }?.takeIf { source in setOf("phantom-cvs","sme-cvs") && it.isNotBlank() &&
+            it.length<=160 && !it.startsWith("=") && it.uppercase() !in setOf("#VALUE!","#N/A","#REF!","#ERROR!","#DIV/0!","#NAME?","#NUM!","#NULL!") }
+    }
     fun parse(raw: String): Request? = runCatching {
         require(raw.length <= 4096)
         val uri = URI(raw)
@@ -33,7 +39,7 @@ object StoreContextLink {
         require(source==null||source in setOf("phantom-cvs","sme-cvs","ghostshift","keeper"))
         val requestId=fields["requestId"]
         require(requestId==null||requestId.matches(Regex("[A-Za-z0-9_-]{8,80}")))
-        Request(key,source,requestId)
+        Request(key,source,requestId,fields["shopName"])
     }.getOrNull()
     fun create(account: String, code: String): String? {
         val key=KeeperBranchIdentity.canonical(account,code)

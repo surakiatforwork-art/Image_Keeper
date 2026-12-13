@@ -20,6 +20,9 @@ data class BranchesResponse(
     val updatedAt: String? = null,
     val count: Int = 0,
     val items: List<BranchDto> = emptyList(),
+    val merges: List<MergeReceipt> = emptyList(),
+    val restores: List<RestoreReceipt> = emptyList(),
+    val identityVersion:Int?=null,
     val message: String? = null,
     val error: String? = null
 )
@@ -31,8 +34,14 @@ data class MutationResponse(
     val message: String? = null,
     val error: String? = null,
     val item: BranchDto? = null,
-    val updatedAt: String? = null
+    val updatedAt: String? = null,
+    val restoreRevision:Int=0,
+    val retiredOperationId: String? = null,
+    val mergedInto: BranchDto? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class RestoreReceipt(val operationId:String,val restored:BranchDto,val retiredOperationId:String,val afterMergeCount:Int)
 
 @JsonClass(generateAdapter = true)
 data class BranchDto(
